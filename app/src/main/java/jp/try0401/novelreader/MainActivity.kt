@@ -440,7 +440,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         var lastIndex = 0
         for (match in blankLinePattern.findAll(text)) {
             addSpeechText(text.substring(lastIndex, match.range.first))
-            val blankLines = (match.value.count { it == '\\n' } - 1).coerceAtLeast(1)
+            val blankLines = (match.value.count { it == '\n' } - 1).coerceAtLeast(1)
             result.add("__NOVEL_READER_PAUSE_${blankLines * 1200L}__")
             lastIndex = match.range.last + 1
         }
