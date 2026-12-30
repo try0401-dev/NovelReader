@@ -210,7 +210,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           .filter(node => (node.compareDocumentPosition(mainText) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
                           .map(node => (node.innerText || node.textContent || "").trim())
                           .filter(value => value && !seen.has(value) && seen.add(value))
-                          .join("\\n");
+                          .join("\n");
                       }
                       clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp").forEach(node => node.remove());
                       clone.querySelectorAll("ruby").forEach(ruby => {
@@ -219,7 +219,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         ruby.replaceWith(document.createTextNode(reading));
                       });
                       let speechText = (clone.innerText || clone.textContent || "").trim();
-                      if (headingText) speechText = headingText + "\\n\\n" + speechText;
+                      if (headingText) speechText = headingText + "\n\n" + speechText;
                       if (isAozora) {
                         const fullText = body.innerText || "";
                         const correction = "2011年2月14日修正";
