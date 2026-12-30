@@ -318,7 +318,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
             if (announceTimeOnPause) {
                 val timeText = SimpleDateFormat("a h時 mm分", Locale.JAPAN).format(Date())
-                tts.speak("現在時刻は、$timeTextです。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
+                tts.speak("現在時刻は、${timeText}です。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
             }
         }
     }
