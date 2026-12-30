@@ -783,10 +783,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun restoreSettings() {
+        val restoredStoryId = prefs.getString("current_story_id", null)
         urlInput.setText(prefs.getString("url", ""))
         novelInput.setText(prefs.getString("text", ""))
         speechTextOverride = prefs.getString("speech_text_override", null)
-        currentStoryId = prefs.getString("current_story_id", null)
+        currentStoryId = restoredStoryId
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
         announceTimeOnPause = prefs.getBoolean("announce_time_on_pause", false)
@@ -804,6 +805,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .putFloat("speed", speed)
             .putFloat("text_size", textSizeSp)
             .putBoolean("announce_time_on_pause", announceTimeOnPause)
+            .putString("current_story_id", currentStoryId)
             .apply()
         if (speechTextOverride != null) {
             prefs.edit().putString("speech_text_override", speechTextOverride).apply()
