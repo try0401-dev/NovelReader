@@ -235,7 +235,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         const authorNode = document.querySelector(".p-novel__author a, .p-novel__author");
                         const title = titleNode ? (titleNode.innerText || titleNode.textContent || "").trim() : "";
                         const author = authorNode
-                          ? (authorNode.innerText || authorNode.textContent || "").replace(/^作者：\\s*/, "").trim()
+                          ? (authorNode.innerText || authorNode.textContent || "").replace(/^作者：\s*/, "").trim()
                           : "";
 
                         let bodyNodes = Array.from(document.querySelectorAll(
@@ -264,8 +264,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         const parts = [];
                         if (title) parts.push(title);
                         if (author) parts.push("作者：" + author);
-                        parts.push(bodyParts.join("\\n\\n"));
-                        const novelOnlyText = parts.join("\\n\\n");
+                        parts.push(bodyParts.join("\n\n"));
+                        const novelOnlyText = parts.join("\n\n");
                         return JSON.stringify([novelOnlyText, novelOnlyText, "小説家になろう：作品名・作者名・小説本文だけを抽出しました。"]);
                       }
 
@@ -281,7 +281,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           .filter(node => (node.compareDocumentPosition(mainText) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
                           .map(node => (node.innerText || node.textContent || "").trim())
                           .filter(value => value && !seen.has(value) && seen.add(value))
-                          .join("\\n");
+                          .join("\n");
                       }
                       clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp").forEach(node => node.remove());
                       clone.querySelectorAll("ruby").forEach(ruby => {
@@ -290,7 +290,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         ruby.replaceWith(document.createTextNode(reading));
                       });
                       let speechText = (clone.innerText || clone.textContent || "").trim();
-                      if (headingText) speechText = headingText + "\\n\\n" + speechText;
+                      if (headingText) speechText = headingText + "\n\n" + speechText;
                       if (isAozora) {
                         const fullText = body.innerText || "";
                         const correction = "2011年2月14日修正";
@@ -302,7 +302,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                         const storyEnd = speechText.indexOf("底本：");
                         if (storyEnd >= 0) speechText = speechText.substring(0, storyEnd).trim();
-                        if (bibliographic) speechText += "\\n\\n__NOVEL_READER_LONG_PAUSE__\\n\\n" + bibliographic;
+                        if (bibliographic) speechText += "\n\n__NOVEL_READER_LONG_PAUSE__\n\n" + bibliographic;
                       }
                       return JSON.stringify([displayText, speechText, "ページ本文を読み込みました。"]);
                     })();
