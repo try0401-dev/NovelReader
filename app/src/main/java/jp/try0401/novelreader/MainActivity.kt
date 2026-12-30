@@ -11,12 +11,15 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import org.json.JSONArray
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
@@ -26,14 +29,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var statusText: TextView
     private lateinit var speedLabel: TextView
     private lateinit var sizeLabel: TextView
+    private lateinit var timeAnnouncementCheck: CheckBox
     private lateinit var hiddenWebView: WebView
 
     private var ttsReady = false
     private var chunks: List<String> = emptyList()
     private var chunkIndex = 0
+    private var chunkOffset = 0
     private var paused = false
     private var speed = 1.0f
     private var textSizeSp = 20f
+    private var announceTimeOnPause = false
+    private var utteranceCounter = 0
     private val prefs by lazy { getSharedPreferences("novel_reader", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,7 +112,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         playbackRow.addView(actionButton("一時停止") { pauseReading() }, weightedParams())
         playbackRow.addView(actionButton("再開") { startReading(true) }, weightedParams())
         playbackRow.addView(actionButton("停止") { stopReading() }, weightedParams())
-        content.addView(playbackRow, marginParams(bottom = 12))
+        content.addView(playbackRow, marginParams(bottom = 8))
+
+        timeAnnouncementCheck = CheckBox(this).apply {
+            text = "一時停止時に現在時刻を読み上げる"
+            textSize = 14f
+            isChecked = announceTimeOnPause
+            setOnCheckedChangeListener { _, checked ->
+                announceTimeOnPause = checked
+                saveSettings()
+            }
+        }
+        content.addView(timeAnnouncementCheck, marginParams(bottom = 12))
 
         speedLabel = sectionLabel("読み上げ速度：1.0倍")
         content.addView(speedLabel)
@@ -207,23 +225,43 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
+
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                if (utteranceId?.startsWith("novel_") == true) {
+                    runOnUiThread {
+                        if (utteranceId == activeNovelUtteranceId) {
+                            chunkOffset = end.coerceIn(0, chunks.getOrNull(chunkIndex)?.length ?: 0)
+                        }
+                    }
+                }
+            }
+
             override fun onDone(utteranceId: String?) {
                 runOnUiThread {
-                    if (!paused && chunkIndex < chunks.size) {
+                    if (utteranceId == activeNovelUtteranceId && !paused && chunkIndex < chunks.size) {
                         chunkIndex++
+                        chunkOffset = 0
                         speakCurrentChunk()
                     }
                 }
             }
+
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                runOnUiThread { statusText.text = "読み上げ中にエラーが発生しました。" }
+                runOnUiThread {
+                    if (utteranceId == activeNovelUtteranceId) {
+                        statusText.text = "読み上げ中にエラーが発生しました。"
+                    }
+                }
             }
+
             override fun onError(utteranceId: String?, errorCode: Int) {
                 onError(utteranceId)
             }
         })
     }
+
+    private var activeNovelUtteranceId: String? = null
 
     private fun startReading(resume: Boolean) {
         if (!ttsReady) {
@@ -238,8 +276,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!resume || chunks.isEmpty()) {
             chunks = splitText(text)
             chunkIndex = 0
+            chunkOffset = 0
         } else if (!paused && chunkIndex >= chunks.size) {
             chunkIndex = 0
+            chunkOffset = 0
         }
         paused = false
         tts.setSpeechRate(speed)
@@ -250,17 +290,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (chunkIndex >= chunks.size) {
             statusText.text = "読み上げが終了しました。"
             paused = false
+            chunkOffset = 0
+            activeNovelUtteranceId = null
+            return
+        }
+        val chunk = chunks[chunkIndex]
+        val offset = chunkOffset.coerceIn(0, chunk.length)
+        val remaining = chunk.substring(offset)
+        if (remaining.isBlank()) {
+            chunkIndex++
+            chunkOffset = 0
+            speakCurrentChunk()
             return
         }
         statusText.text = "読み上げ中… (${chunkIndex + 1}/${chunks.size})"
-        tts.speak(chunks[chunkIndex], TextToSpeech.QUEUE_FLUSH, null, "novel_chunk_$chunkIndex")
+        val id = "novel_${chunkIndex}_${utteranceCounter++}"
+        activeNovelUtteranceId = id
+        tts.speak(remaining, TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
     private fun pauseReading() {
-        if (ttsReady && tts.isSpeaking) {
+        if (ttsReady && chunks.isNotEmpty() && !paused && tts.isSpeaking) {
             paused = true
             tts.stop()
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
+            if (announceTimeOnPause) {
+                val timeText = SimpleDateFormat("a h時 mm分", Locale.JAPAN).format(Date())
+                tts.speak("現在時刻は、$timeTextです。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
+            }
         }
     }
 
@@ -269,6 +326,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         paused = false
         chunks = emptyList()
         chunkIndex = 0
+        chunkOffset = 0
+        activeNovelUtteranceId = null
         if (::statusText.isInitialized) statusText.text = "停止しました。"
     }
 
@@ -304,6 +363,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         novelInput.setText(prefs.getString("text", ""))
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
+        announceTimeOnPause = prefs.getBoolean("announce_time_on_pause", false)
+        timeAnnouncementCheck.isChecked = announceTimeOnPause
         novelInput.textSize = textSizeSp
         speedLabel.text = "読み上げ速度：%.1f倍".format(Locale.JAPAN, speed)
         sizeLabel.text = "本文の文字サイズ：${textSizeSp.toInt()}"
@@ -316,6 +377,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .putString("text", novelInput.text.toString())
             .putFloat("speed", speed)
             .putFloat("text_size", textSizeSp)
+            .putBoolean("announce_time_on_pause", announceTimeOnPause)
             .apply()
     }
 
