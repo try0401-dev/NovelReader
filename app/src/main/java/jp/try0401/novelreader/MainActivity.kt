@@ -1,0 +1,363 @@
+package jp.try0401.novelreader
+
+import android.app.Activity
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import org.json.JSONArray
+import java.util.Locale
+
+class MainActivity : Activity(), TextToSpeech.OnInitListener {
+    private lateinit var tts: TextToSpeech
+    private lateinit var urlInput: EditText
+    private lateinit var novelInput: EditText
+    private lateinit var statusText: TextView
+    private lateinit var speedLabel: TextView
+    private lateinit var sizeLabel: TextView
+    private lateinit var hiddenWebView: WebView
+
+    private var ttsReady = false
+    private var chunks: List<String> = emptyList()
+    private var chunkIndex = 0
+    private var paused = false
+    private var speed = 1.0f
+    private var textSizeSp = 20f
+    private val prefs by lazy { getSharedPreferences("novel_reader", MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        tts = TextToSpeech(this, this)
+        buildScreen()
+        restoreSettings()
+        setupWebView()
+    }
+
+    private fun buildScreen() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setBackgroundColor(0xFFF5F5F5.toInt())
+        }
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(content)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        content.addView(TextView(this).apply {
+            text = "Novel Reader"
+            textSize = 25f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF222222.toInt())
+        }, marginParams(bottom = 12))
+
+        content.addView(sectionLabel("Web小説のURL"))
+        urlInput = EditText(this).apply {
+            hint = "https://example.com/novel/..."
+            textSize = 16f
+            singleLine = true
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        content.addView(urlInput, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
+            text = "ページを読み込む"
+            setOnClickListener { loadPage() }
+        }, marginParams(bottom = 8))
+
+        statusText = TextView(this).apply {
+            text = "URLを読み込むか、本文を下に貼り付けてください。"
+            textSize = 13f
+            setTextColor(0xFF555555.toInt())
+        }
+        content.addView(statusText, marginParams(bottom = 12))
+
+        content.addView(sectionLabel("本文"))
+        novelInput = EditText(this).apply {
+            hint = "ここに小説本文を貼り付けられます。"
+            textSize = textSizeSp
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 12
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        content.addView(novelInput, LinearLayout.LayoutParams(-1, dp(300)).apply {
+            bottomMargin = dp(12)
+        })
+
+        content.addView(sectionLabel("読み上げ"))
+        val playbackRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        playbackRow.addView(actionButton("再生") { startReading(false) }, weightedParams())
+        playbackRow.addView(actionButton("一時停止") { pauseReading() }, weightedParams())
+        playbackRow.addView(actionButton("再開") { startReading(true) }, weightedParams())
+        playbackRow.addView(actionButton("停止") { stopReading() }, weightedParams())
+        content.addView(playbackRow, marginParams(bottom = 12))
+
+        speedLabel = sectionLabel("読み上げ速度：1.0倍")
+        content.addView(speedLabel)
+        val speedSeek = SeekBar(this).apply {
+            max = 15
+            progress = 5
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    speed = 0.5f + progress * 0.1f
+                    speedLabel.text = "読み上げ速度：%.1f倍".format(Locale.JAPAN, speed)
+                    if (ttsReady) tts.setSpeechRate(speed)
+                    saveSettings()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        content.addView(speedSeek, marginParams(bottom = 12))
+
+        sizeLabel = sectionLabel("本文の文字サイズ：20")
+        content.addView(sizeLabel)
+        val sizeSeek = SeekBar(this).apply {
+            max = 24
+            progress = 8
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    textSizeSp = (12 + progress).toFloat()
+                    novelInput.textSize = textSizeSp
+                    sizeLabel.text = "本文の文字サイズ：${textSizeSp.toInt()}"
+                    saveSettings()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        content.addView(sizeSeek, marginParams(bottom = 12))
+
+        content.addView(Button(this).apply {
+            text = "本文と設定を保存"
+            setOnClickListener {
+                saveSettings()
+                statusText.text = "本文と設定を保存しました。"
+            }
+        }, marginParams(bottom = 16))
+
+        hiddenWebView = WebView(this).apply { visibility = View.GONE }
+        root.addView(hiddenWebView, LinearLayout.LayoutParams(1, 1))
+        setContentView(root)
+    }
+
+    private fun setupWebView() {
+        hiddenWebView.settings.javaScriptEnabled = true
+        hiddenWebView.settings.domStorageEnabled = true
+        hiddenWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript("document.body ? document.body.innerText : ''") { result ->
+                    try {
+                        val pageText = JSONArray("[$result]").getString(0).trim()
+                        if (pageText.isNotBlank()) {
+                            novelInput.setText(pageText)
+                            statusText.text = "ページ本文を読み込みました。不要な部分は編集してから再生できます。"
+                            saveSettings()
+                        } else {
+                            statusText.text = "本文を取得できませんでした。このサイトは読み込みに対応していない可能性があります。"
+                        }
+                    } catch (_: Exception) {
+                        statusText.text = "本文の取得に失敗しました。本文を手動で貼り付けてください。"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadPage() {
+        val address = urlInput.text.toString().trim()
+        if (!address.startsWith("https://") && !address.startsWith("http://")) {
+            statusText.text = "http:// または https:// から始まるURLを入力してください。"
+            return
+        }
+        stopReading()
+        statusText.text = "ページを読み込んでいます…"
+        hiddenWebView.loadUrl(address)
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val result = tts.setLanguage(Locale.JAPAN)
+            ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
+                result != TextToSpeech.LANG_NOT_SUPPORTED
+            if (ttsReady) {
+                tts.setSpeechRate(speed)
+                statusText.text = "音声合成の準備ができました。本文を再生できます。"
+            } else {
+                statusText.text = "日本語音声データがありません。端末のテキスト読み上げ設定を確認してください。"
+            }
+        } else {
+            statusText.text = "音声合成エンジンを初期化できませんでした。"
+        }
+
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                runOnUiThread {
+                    if (!paused && chunkIndex < chunks.size) {
+                        chunkIndex++
+                        speakCurrentChunk()
+                    }
+                }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                runOnUiThread { statusText.text = "読み上げ中にエラーが発生しました。" }
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                onError(utteranceId)
+            }
+        })
+    }
+
+    private fun startReading(resume: Boolean) {
+        if (!ttsReady) {
+            statusText.text = "音声合成の準備中です。少し待ってから再生してください。"
+            return
+        }
+        val text = novelInput.text.toString().trim()
+        if (text.isBlank()) {
+            statusText.text = "読み上げる本文がありません。"
+            return
+        }
+        if (!resume || chunks.isEmpty()) {
+            chunks = splitText(text)
+            chunkIndex = 0
+        } else if (!paused && chunkIndex >= chunks.size) {
+            chunkIndex = 0
+        }
+        paused = false
+        tts.setSpeechRate(speed)
+        speakCurrentChunk()
+    }
+
+    private fun speakCurrentChunk() {
+        if (chunkIndex >= chunks.size) {
+            statusText.text = "読み上げが終了しました。"
+            paused = false
+            return
+        }
+        statusText.text = "読み上げ中… (${chunkIndex + 1}/${chunks.size})"
+        tts.speak(chunks[chunkIndex], TextToSpeech.QUEUE_FLUSH, null, "novel_chunk_$chunkIndex")
+    }
+
+    private fun pauseReading() {
+        if (ttsReady && tts.isSpeaking) {
+            paused = true
+            tts.stop()
+            statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
+        }
+    }
+
+    private fun stopReading() {
+        if (ttsReady) tts.stop()
+        paused = false
+        chunks = emptyList()
+        chunkIndex = 0
+        if (::statusText.isInitialized) statusText.text = "停止しました。"
+    }
+
+    private fun splitText(text: String): List<String> {
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        val sentences = text.split(Regex("(?<=[。！？!?])|(?<=\\n)"))
+        for (sentence in sentences) {
+            var remaining = sentence
+            while (remaining.isNotEmpty()) {
+                val room = 3200 - current.length
+                if (remaining.length <= room) {
+                    current.append(remaining)
+                    remaining = ""
+                } else {
+                    if (room > 0) current.append(remaining.substring(0, room))
+                    result.add(current.toString())
+                    current.clear()
+                    remaining = remaining.substring(room.coerceAtLeast(1))
+                }
+                if (current.length >= 2800) {
+                    result.add(current.toString())
+                    current.clear()
+                }
+            }
+        }
+        if (current.isNotEmpty()) result.add(current.toString())
+        return result.filter { it.isNotBlank() }
+    }
+
+    private fun restoreSettings() {
+        urlInput.setText(prefs.getString("url", ""))
+        novelInput.setText(prefs.getString("text", ""))
+        speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
+        textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
+        novelInput.textSize = textSizeSp
+        speedLabel.text = "読み上げ速度：%.1f倍".format(Locale.JAPAN, speed)
+        sizeLabel.text = "本文の文字サイズ：${textSizeSp.toInt()}"
+    }
+
+    private fun saveSettings() {
+        if (!::novelInput.isInitialized) return
+        prefs.edit()
+            .putString("url", urlInput.text.toString())
+            .putString("text", novelInput.text.toString())
+            .putFloat("speed", speed)
+            .putFloat("text_size", textSizeSp)
+            .apply()
+    }
+
+    private fun sectionLabel(value: String) = TextView(this).apply {
+        text = value
+        textSize = 16f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(0xFF333333.toInt())
+        setPadding(0, dp(4), 0, dp(4))
+    }
+
+    private fun actionButton(label: String, action: () -> Unit) =
+        Button(this).apply {
+            text = label
+            textSize = 12f
+            setOnClickListener { action() }
+        }
+
+    private fun marginParams(bottom: Int = 0) =
+        LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(bottom)
+        }
+
+    private fun weightedParams() =
+        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(2)
+        }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    override fun onPause() {
+        saveSettings()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (::tts.isInitialized) {
+            tts.stop()
+            tts.shutdown()
+        }
+        if (::hiddenWebView.isInitialized) hiddenWebView.destroy()
+        super.onDestroy()
+    }
+}
