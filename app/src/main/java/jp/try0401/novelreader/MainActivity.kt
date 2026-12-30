@@ -2,6 +2,8 @@ package jp.try0401.novelreader
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.webkit.WebView
@@ -44,6 +46,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var announceTimeOnPause = false
     private var speechTextOverride: String? = null
     private var utteranceCounter = 0
+    private val speechHandler = Handler(Looper.getMainLooper())
+    private val longPauseToken = "__NOVEL_READER_LONG_PAUSE__"
     private val prefs by lazy { getSharedPreferences("novel_reader", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -192,15 +196,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val extractionScript = """
                     (function() {
                       if (!document.body) return JSON.stringify(["", ""]);
-                      const displayText = document.body.innerText || "";
-                      const clone = document.body.cloneNode(true);
-                      clone.querySelectorAll("rp").forEach(node => node.remove());
+                      const body = document.body;
+                      const displayText = body.innerText || "";
+                      const isAozora = location.hostname.endsWith("aozora.gr.jp");
+                      const source = isAozora ? (body.querySelector(".main_text") || body) : body;
+                      const clone = source.cloneNode(true);
+                      clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp").forEach(node => node.remove());
                       clone.querySelectorAll("ruby").forEach(ruby => {
                         const rt = ruby.querySelector("rt");
-                        const reading = rt ? (rt.innerText || rt.textContent || "") : (ruby.textContent || "");
+                        const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
                         ruby.replaceWith(document.createTextNode(reading));
                       });
-                      const speechText = clone.innerText || clone.textContent || "";
+                      let speechText = (clone.innerText || clone.textContent || "").trim();
+                      if (isAozora) {
+                        const fullText = body.innerText || "";
+                        const correction = "2011年2月14日修正";
+                        const bottomIndex = fullText.indexOf("底本：");
+                        const correctionIndex = fullText.indexOf(correction, bottomIndex >= 0 ? bottomIndex : 0);
+                        let bibliographic = "";
+                        if (bottomIndex >= 0 && correctionIndex >= 0) {
+                          bibliographic = fullText.substring(bottomIndex, correctionIndex + correction.length).trim();
+                        }
+                        const storyEnd = speechText.indexOf("底本：");
+                        if (storyEnd >= 0) speechText = speechText.substring(0, storyEnd).trim();
+                        if (bibliographic) speechText += "\n\n__NOVEL_READER_LONG_PAUSE__\n\n" + bibliographic;
+                      }
                       return JSON.stringify([displayText, speechText]);
                     })();
                 """.trimIndent()
@@ -317,6 +337,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakCurrentChunk() {
+        if (chunkIndex < chunks.size && chunks[chunkIndex].trim() == longPauseToken) {
+            chunkIndex++
+            chunkOffset = 0
+            statusText.text = "本文と底本情報の間で間を空けています…"
+            speechHandler.postDelayed({ if (!paused) speakCurrentChunk() }, 2500L)
+            return
+        }
         if (chunkIndex >= chunks.size) {
             statusText.text = "読み上げが終了しました。"
             paused = false
@@ -353,6 +380,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun stopReading() {
+        speechHandler.removeCallbacksAndMessages(null)
         if (ttsReady) tts.stop()
         paused = false
         chunks = emptyList()
@@ -452,6 +480,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        speechHandler.removeCallbacksAndMessages(null)
         if (::tts.isInitialized) {
             tts.stop()
             tts.shutdown()
