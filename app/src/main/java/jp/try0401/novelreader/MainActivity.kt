@@ -314,7 +314,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (siteTitle) pieces.push(siteTitle);
                         if (siteAuthor) pieces.push("作者：" + siteAuthor);
                         pieces.push(story);
-                        const resultText = pieces.join("\\n\\n");
+                        const resultText = pieces.join("\n\n");
                         return JSON.stringify([resultText, resultText, siteLabel + "：作品名・作者名・本文を抽出しました。"]);
                       }
 
