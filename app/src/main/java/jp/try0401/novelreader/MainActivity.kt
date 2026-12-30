@@ -199,8 +199,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                       const body = document.body;
                       const displayText = body.innerText || "";
                       const isAozora = location.hostname.endsWith("aozora.gr.jp");
-                      const source = isAozora ? (body.querySelector(".main_text") || body) : body;
+                      const mainText = body.querySelector(".main_text");
+                      const source = isAozora ? (mainText || body) : body;
                       const clone = source.cloneNode(true);
+                      let headingText = "";
+                      if (isAozora && mainText) {
+                        const headings = Array.from(body.querySelectorAll("h1, h2, .title, .author"));
+                        const seen = new Set();
+                        headingText = headings
+                          .filter(node => (node.compareDocumentPosition(mainText) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+                          .map(node => (node.innerText || node.textContent || "").trim())
+                          .filter(value => value && !seen.has(value) && seen.add(value))
+                          .join("\\n");
+                      }
                       clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp").forEach(node => node.remove());
                       clone.querySelectorAll("ruby").forEach(ruby => {
                         const rt = ruby.querySelector("rt");
@@ -208,6 +219,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         ruby.replaceWith(document.createTextNode(reading));
                       });
                       let speechText = (clone.innerText || clone.textContent || "").trim();
+                      if (headingText) speechText = headingText + "\\n\\n" + speechText;
                       if (isAozora) {
                         const fullText = body.innerText || "";
                         const correction = "2011年2月14日修正";
@@ -373,8 +385,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             tts.stop()
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
             if (announceTimeOnPause) {
-                val timeText = SimpleDateFormat("a h時 mm分", Locale.JAPAN).format(Date())
-                tts.speak("現在時刻は、${timeText}です。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
+                val timeText = SimpleDateFormat("h時 mm分", Locale.JAPAN).format(Date())
+                tts.speak("${timeText}です。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
             }
         }
     }
