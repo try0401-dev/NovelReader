@@ -349,12 +349,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakCurrentChunk() {
-        if (chunkIndex < chunks.size && chunks[chunkIndex].trim() == longPauseToken) {
-            chunkIndex++
-            chunkOffset = 0
-            statusText.text = "本文と底本情報の間で間を空けています…"
-            speechHandler.postDelayed({ if (!paused) speakCurrentChunk() }, 2500L)
-            return
+        if (chunkIndex < chunks.size) {
+            val marker = chunks[chunkIndex].trim()
+            val pauseMatch = Regex("__NOVEL_READER_PAUSE_(\\d+)__").matchEntire(marker)
+            if (marker == longPauseToken || pauseMatch != null) {
+                chunkIndex++
+                chunkOffset = 0
+                val pauseDuration = pauseMatch?.groupValues?.get(1)?.toLongOrNull() ?: 2500L
+                statusText.text = "空白行の間を空けています…"
+                speechHandler.postDelayed({ if (!paused) speakCurrentChunk() }, pauseDuration)
+                return
+            }
         }
         if (chunkIndex >= chunks.size) {
             statusText.text = "読み上げが終了しました。"
@@ -404,28 +409,43 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun splitText(text: String): List<String> {
         val result = mutableListOf<String>()
-        val current = StringBuilder()
-        val sentences = text.split(Regex("(?<=[。！？!?])|(?<=\\n)"))
-        for (sentence in sentences) {
-            var remaining = sentence
-            while (remaining.isNotEmpty()) {
-                val room = 3200 - current.length
-                if (remaining.length <= room) {
-                    current.append(remaining)
-                    remaining = ""
-                } else {
-                    if (room > 0) current.append(remaining.substring(0, room))
-                    result.add(current.toString())
-                    current.clear()
-                    remaining = remaining.substring(room.coerceAtLeast(1))
-                }
-                if (current.length >= 2800) {
-                    result.add(current.toString())
-                    current.clear()
+
+        fun addSpeechText(segment: String) {
+            val current = StringBuilder()
+            val sentences = segment.split(Regex("(?<=[。！？!?])|(?<=\\n)"))
+            for (sentence in sentences) {
+                var remaining = sentence
+                while (remaining.isNotEmpty()) {
+                    val room = 3200 - current.length
+                    if (remaining.length <= room) {
+                        current.append(remaining)
+                        remaining = ""
+                    } else {
+                        if (room > 0) current.append(remaining.substring(0, room))
+                        if (current.isNotEmpty()) result.add(current.toString())
+                        current.clear()
+                        remaining = remaining.substring(room.coerceAtLeast(1))
+                    }
+                    if (current.length >= 2800) {
+                        result.add(current.toString())
+                        current.clear()
+                    }
                 }
             }
+            if (current.isNotEmpty()) result.add(current.toString())
         }
-        if (current.isNotEmpty()) result.add(current.toString())
+
+        // 2行以上の連続改行を空白行として扱い、空白行1行につき1.2秒待つ。
+        val blankLinePattern = Regex("\\n[ \\t]*\\n+")
+        var lastIndex = 0
+        for (match in blankLinePattern.findAll(text)) {
+            addSpeechText(text.substring(lastIndex, match.range.first))
+            val blankLines = (match.value.count { it == '\\n' } - 1).coerceAtLeast(1)
+            result.add("__NOVEL_READER_PAUSE_${blankLines * 1200L}__")
+            lastIndex = match.range.last + 1
+        }
+        addSpeechText(text.substring(lastIndex))
+
         return result.filter { it.isNotBlank() }
     }
 
