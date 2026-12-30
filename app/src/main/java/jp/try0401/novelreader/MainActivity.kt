@@ -269,6 +269,59 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return JSON.stringify([novelOnlyText, novelOnlyText, "小説家になろう：作品名・作者名・小説本文だけを抽出しました。"]);
                       }
 
+
+                      const isKakuyomu = host === "kakuyomu.jp";
+                      const isAlphapolis = host.endsWith("alphapolis.co.jp");
+                      const isHameln = host === "syosetu.org" || host.endsWith(".syosetu.org");
+
+                      // サイトごとに本文コンテナを限定し、ページ全体へのフォールバックは行わない。
+                      let siteTitle = "";
+                      let siteAuthor = "";
+                      let siteBody = null;
+                      let siteLabel = "";
+
+                      if (isKakuyomu) {
+                        siteTitle = (document.querySelector("h1")?.innerText || "").trim();
+                        siteAuthor = (document.querySelector('a[href*="/users/"]')?.innerText || "").trim();
+                        siteBody = document.querySelector(".widget-episodeBody");
+                        siteLabel = "カクヨム";
+                      } else if (isAlphapolis) {
+                        siteTitle = (document.querySelector(".novel_title, .title, h1")?.innerText || "").trim();
+                        siteAuthor = (document.querySelector(".novel_author, .author")?.innerText || "").trim();
+                        siteBody = document.querySelector(".episode_text, .novel_contents, #novel_text");
+                        siteLabel = "アルファポリス";
+                      } else if (isHameln) {
+                        siteTitle = (document.querySelector("#title, .novel_title, h1")?.innerText || "").trim();
+                        siteAuthor = (document.querySelector("#writer, .writer, .author")?.innerText || "").trim();
+                        siteBody = document.querySelector("#honbun, .honbun, #novel_view");
+                        siteLabel = "ハーメルン";
+                      }
+
+                      if (isKakuyomu || isAlphapolis || isHameln) {
+                        if (!siteBody) {
+                          return JSON.stringify(["", "", siteLabel + "：小説本文の領域を特定できませんでした。ページ全体は読み上げません。"]);
+                        }
+                        const siteClone = siteBody.cloneNode(true);
+                        siteClone.querySelectorAll("script, style, nav, button, .広告, .ad, .advertisement, rp").forEach(node => node.remove());
+                        siteClone.querySelectorAll("ruby").forEach(ruby => {
+                          const rt = ruby.querySelector("rt");
+                          const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
+                          ruby.replaceWith(document.createTextNode(reading));
+                        });
+                        const story = (siteClone.innerText || siteClone.textContent || "").trim();
+                        if (!story) return JSON.stringify(["", "", siteLabel + "：本文が空でした。"]);
+                        const pieces = [];
+                        if (siteTitle) pieces.push(siteTitle);
+                        if (siteAuthor) pieces.push("作者：" + siteAuthor);
+                        pieces.push(story);
+                        const resultText = pieces.join("\\n\\n");
+                        return JSON.stringify([resultText, resultText, siteLabel + "：作品名・作者名・本文を抽出しました。"]);
+                      }
+
+                      if (!isAozora) {
+                        return JSON.stringify(["", "", "このサイトの本文抽出方法はまだ登録されていません。ページ全体の読み上げは行いません。"]);
+                      }
+
                       const displayText = body.innerText || "";
                       const mainText = body.querySelector(".main_text");
                       const source = isAozora ? (mainText || body) : body;
