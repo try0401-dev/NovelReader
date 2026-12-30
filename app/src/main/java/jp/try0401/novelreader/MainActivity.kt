@@ -190,6 +190,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         libraryRow.addView(actionButton("保存した小説") { showSavedStoriesDialog() }, weightedParams())
         content.addView(libraryRow, marginParams(bottom = 8))
         content.addView(Button(this).apply {
+            text = "保存した小説を管理（名前変更・削除）"
+            setOnClickListener { showManageSavedStoriesDialog() }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
             text = "本文と設定を保存"
             setOnClickListener {
                 saveSettings()
@@ -619,6 +623,107 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showManageSavedStoriesDialog() {
+        val records = loadStoryRecords()
+        if (records.length() == 0) {
+            statusText.text = "管理できる保存済み小説がありません。"
+            return
+        }
+
+        val labels = Array(records.length()) { index ->
+            val item = records.optJSONObject(index) ?: JSONObject()
+            val title = item.optString("title", "無題の小説")
+            val author = item.optString("author")
+            if (author.isBlank()) title else "$title — $author"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("管理する小説を選択")
+            .setItems(labels) { _, which ->
+                showStoryManagementOptions(which)
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showStoryManagementOptions(index: Int) {
+        val records = loadStoryRecords()
+        val item = records.optJSONObject(index) ?: return
+        val title = item.optString("title", "無題の小説")
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(arrayOf("作品名・作者名を変更", "この小説を削除")) { _, choice ->
+                when (choice) {
+                    0 -> renameSavedStory(index)
+                    1 -> confirmDeleteSavedStory(index)
+                }
+            }
+            .setNegativeButton("戻る") { _, _ -> showManageSavedStoriesDialog() }
+            .show()
+    }
+
+    private fun renameSavedStory(index: Int) {
+        val records = loadStoryRecords()
+        val item = records.optJSONObject(index) ?: return
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val titleInput = EditText(this).apply {
+            hint = "作品名"
+            setText(item.optString("title"))
+        }
+        val authorInput = EditText(this).apply {
+            hint = "作者名"
+            setText(item.optString("author"))
+        }
+        panel.addView(titleInput)
+        panel.addView(authorInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("作品情報を変更")
+            .setView(panel)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("保存") { _, _ ->
+                item.put("title", titleInput.text.toString().trim().ifBlank { "無題の小説" })
+                item.put("author", authorInput.text.toString().trim())
+                prefs.edit().putString("saved_stories", records.toString()).apply()
+                statusText.text = "作品情報を変更しました。"
+            }
+            .show()
+    }
+
+    private fun confirmDeleteSavedStory(index: Int) {
+        val records = loadStoryRecords()
+        val item = records.optJSONObject(index) ?: return
+        val title = item.optString("title", "無題の小説")
+        AlertDialog.Builder(this)
+            .setTitle("小説を削除しますか？")
+            .setMessage("「$title」と保存された本文ファイルを端末から削除します。この操作は取り消せません。")
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("削除") { _, _ ->
+                try {
+                    val file = java.io.File(
+                        java.io.File(filesDir, "novels"),
+                        item.optString("fileName")
+                    )
+                    if (file.exists() && !file.delete()) {
+                        throw IllegalStateException("本文ファイルを削除できません")
+                    }
+                    val updated = JSONArray()
+                    for (i in 0 until records.length()) {
+                        if (i != index) {
+                            records.optJSONObject(i)?.let { updated.put(it) }
+                        }
+                    }
+                    prefs.edit().putString("saved_stories", updated.toString()).apply()
+                    statusText.text = "「$title」を削除しました。"
+                } catch (_: Exception) {
+                    statusText.text = "小説を削除できませんでした。"
+                }
+            }
             .show()
     }
 
