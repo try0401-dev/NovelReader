@@ -1,6 +1,7 @@
 package jp.try0401.novelreader
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.provider.OpenableColumns
 import android.os.Bundle
@@ -24,6 +25,7 @@ import android.widget.TextView
 import android.text.TextWatcher
 import android.text.Editable
 import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -181,6 +183,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         content.addView(sizeSeek, marginParams(bottom = 12))
 
+        val libraryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        libraryRow.addView(actionButton("小説を端末に保存") { showSaveStoryDialog() }, weightedParams())
+        libraryRow.addView(actionButton("保存した小説") { showSavedStoriesDialog() }, weightedParams())
+        content.addView(libraryRow, marginParams(bottom = 8))
         content.addView(Button(this).apply {
             text = "本文と設定を保存"
             setOnClickListener {
@@ -510,6 +518,108 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         addSpeechText(normalizedText.substring(lastIndex))
 
         return result.filter { it.isNotBlank() }
+    }
+
+    private fun showSaveStoryDialog() {
+        val storyText = (speechTextOverride ?: novelInput.text.toString()).trim()
+        if (storyText.isBlank()) {
+            statusText.text = "保存する本文がありません。"
+            return
+        }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val titleInput = EditText(this).apply {
+            hint = "作品名"
+            setText(
+                urlInput.text.toString().substringAfterLast('/').substringBefore('?')
+                    .takeIf { it.isNotBlank() } ?: "無題の小説"
+            )
+        }
+        val authorInput = EditText(this).apply { hint = "作者名（任意）" }
+        panel.addView(titleInput)
+        panel.addView(authorInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("小説を端末に保存")
+            .setMessage("本文をプレーンテキストとして保存します。")
+            .setView(panel)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("保存") { _, _ ->
+                val title = titleInput.text.toString().trim().ifBlank { "無題の小説" }
+                val author = authorInput.text.toString().trim()
+                try {
+                    val directory = java.io.File(filesDir, "novels")
+                    if (!directory.exists() && !directory.mkdirs()) {
+                        throw IllegalStateException("保存先を作成できません")
+                    }
+                    val id = "story_${System.currentTimeMillis()}"
+                    val textFile = java.io.File(directory, "$id.txt")
+                    textFile.writeText(storyText, Charsets.UTF_8)
+
+                    val records = loadStoryRecords()
+                    records.put(JSONObject().apply {
+                        put("id", id)
+                        put("title", title)
+                        put("author", author)
+                        put("sourceUrl", urlInput.text.toString().trim())
+                        put("savedAt", System.currentTimeMillis())
+                        put("fileName", textFile.name)
+                    })
+                    prefs.edit().putString("saved_stories", records.toString()).apply()
+                    statusText.text = "「$title」を端末に保存しました。"
+                } catch (_: Exception) {
+                    statusText.text = "小説を保存できませんでした。端末の空き容量を確認してください。"
+                }
+            }
+            .show()
+    }
+
+    private fun loadStoryRecords(): JSONArray {
+        return try {
+            JSONArray(prefs.getString("saved_stories", "[]"))
+        } catch (_: Exception) {
+            JSONArray()
+        }
+    }
+
+    private fun showSavedStoriesDialog() {
+        val records = loadStoryRecords()
+        if (records.length() == 0) {
+            statusText.text = "端末に保存された小説はありません。"
+            return
+        }
+
+        val labels = Array(records.length()) { index ->
+            val item = records.optJSONObject(index) ?: JSONObject()
+            val title = item.optString("title", "無題の小説")
+            val author = item.optString("author")
+            if (author.isBlank()) title else "$title — $author"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("保存した小説")
+            .setItems(labels) { _, which ->
+                val item = records.optJSONObject(which) ?: return@setItems
+                try {
+                    val file = java.io.File(
+                        java.io.File(filesDir, "novels"),
+                        item.optString("fileName")
+                    )
+                    if (!file.isFile) throw IllegalStateException("保存ファイルがありません")
+                    stopReading()
+                    novelInput.setText(file.readText(Charsets.UTF_8))
+                    speechTextOverride = null
+                    urlInput.setText(item.optString("sourceUrl"))
+                    statusText.text = "「${item.optString("title")}」を開きました。オフラインで読み上げできます。"
+                    saveSettings()
+                } catch (_: Exception) {
+                    statusText.text = "保存した小説を開けませんでした。"
+                }
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
     }
 
     private fun restoreSettings() {
