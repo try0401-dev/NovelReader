@@ -66,7 +66,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         urlInput = EditText(this).apply {
             hint = "https://example.com/novel/..."
             textSize = 16f
-            singleLine = true
+            maxLines = 1
             setPadding(dp(10), dp(8), dp(10), dp(8))
             setBackgroundColor(0xFFFFFFFF.toInt())
         }
