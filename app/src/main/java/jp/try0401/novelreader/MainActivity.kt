@@ -625,42 +625,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSavedStoriesDialog() {
-        val records = loadStoryRecords()
-        if (records.length() == 0) {
-            statusText.text = "端末に保存された小説はありません。"
-            return
-        }
-
-        val labels = Array(records.length()) { index ->
-            val item = records.optJSONObject(index) ?: JSONObject()
-            val title = item.optString("title", "無題の小説")
-            val author = item.optString("author")
-            if (author.isBlank()) title else "$title — $author"
-        }
-        AlertDialog.Builder(this)
-            .setTitle("保存した小説")
-            .setItems(labels) { _, which ->
-                val item = records.optJSONObject(which) ?: return@setItems
-                try {
-                    val file = java.io.File(
-                        java.io.File(filesDir, "novels"),
-                        item.optString("fileName")
-                    )
-                    if (!file.isFile) throw IllegalStateException("保存ファイルがありません")
-                    stopReading()
-                    novelInput.setText(file.readText(Charsets.UTF_8))
-                    speechTextOverride = null
-                    urlInput.setText(item.optString("sourceUrl"))
-                    currentStoryId = item.optString("id").takeIf { it.isNotBlank() }
-                    prefs.edit().putString("current_story_id", currentStoryId).apply()
-                    statusText.text = "「${item.optString("title")}」を開きました。再開ボタンで前回の続きから読めます。"
-                    saveSettings()
-                } catch (_: Exception) {
-                    statusText.text = "保存した小説を開けませんでした。"
-                }
-            }
-            .setNegativeButton("閉じる", null)
-            .show()
+        showLibrarySortDialog(null)
     }
 
     private fun showManageSavedStoriesDialog() {
@@ -972,7 +937,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .sortedByDescending { it.first.length }
         var result = source
         for ((word, reading) in rules) {
-            result = result.replace(Regex(Regex.escape(word)), java.util.regex.Matcher.quoteReplacement(reading))
+            result = Regex(Regex.escape(word)).replace(result) { reading }
         }
         return result
     }
