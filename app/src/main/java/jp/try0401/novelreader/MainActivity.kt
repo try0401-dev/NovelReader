@@ -230,7 +230,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (utteranceId?.startsWith("novel_") == true) {
                     runOnUiThread {
                         if (utteranceId == activeNovelUtteranceId) {
-                            chunkOffset = end.coerceIn(0, chunks.getOrNull(chunkIndex)?.length ?: 0)
+                            chunkOffset = (activeUtteranceStartOffset + end).coerceIn(0, chunks.getOrNull(chunkIndex)?.length ?: 0)
                         }
                     }
                 }
@@ -262,6 +262,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private var activeNovelUtteranceId: String? = null
+    private var activeUtteranceStartOffset = 0
 
     private fun startReading(resume: Boolean) {
         if (!ttsReady) {
@@ -306,6 +307,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         statusText.text = "読み上げ中… (${chunkIndex + 1}/${chunks.size})"
         val id = "novel_${chunkIndex}_${utteranceCounter++}"
         activeNovelUtteranceId = id
+        activeUtteranceStartOffset = offset
         tts.speak(remaining, TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
