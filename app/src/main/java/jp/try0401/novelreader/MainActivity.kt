@@ -1,6 +1,8 @@
 package jp.try0401.novelreader
 
 import android.app.Activity
+import android.content.Intent
+import android.provider.OpenableColumns
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -88,6 +90,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         content.addView(Button(this).apply {
             text = "ページを読み込む"
             setOnClickListener { loadPage() }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
+            text = "HTMLファイルを読み込む"
+            setOnClickListener { chooseHtmlFile() }
         }, marginParams(bottom = 8))
 
         statusText = TextView(this).apply {
@@ -255,6 +261,54 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
+        }
+    }
+
+    private fun chooseHtmlFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, REQUEST_HTML_FILE)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_HTML_FILE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            val fileName = contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
+            }.orEmpty()
+            val mimeType = contentResolver.getType(uri).orEmpty()
+            val isHtmlFile = fileName.endsWith(".html", true) ||
+                fileName.endsWith(".htm", true) ||
+                mimeType.contains("html", true)
+            if (!isHtmlFile) {
+                statusText.text = "HTMLまたはHTM形式のファイルを選択してください。"
+                return
+            }
+            val html = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: throw IllegalStateException("ファイルを読み込めませんでした")
+            if (html.isBlank()) {
+                statusText.text = "選択したHTMLファイルに内容がありません。"
+                return
+            }
+            stopReading()
+            urlInput.setText("")
+            speechTextOverride = null
+            statusText.text = "HTMLファイルを解析しています…"
+            hiddenWebView.loadDataWithBaseURL(
+                "https://novelreader-local.invalid/",
+                html,
+                "text/html",
+                "UTF-8",
+                null
+            )
+        } catch (e: Exception) {
+            statusText.text = "HTMLファイルを読み込めませんでした。別のファイルを選択してください。"
         }
     }
 
@@ -509,6 +563,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onPause() {
         saveSettings()
         super.onPause()
+    }
+
+    companion object {
+        private const val REQUEST_HTML_FILE = 4101
     }
 
     override fun onDestroy() {
