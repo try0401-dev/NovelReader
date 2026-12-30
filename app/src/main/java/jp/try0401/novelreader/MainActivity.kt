@@ -196,6 +196,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { showManageSavedStoriesDialog() }
         }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
+            text = "本棚を管理・閲覧"
+            setOnClickListener { showBookshelfDialog() }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
+            text = "読み辞書を管理"
+            setOnClickListener { showDictionaryDialog() }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
             text = "本文と設定を保存"
             setOnClickListener {
                 saveSettings()
@@ -401,7 +409,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "音声合成の準備中です。少し待ってから再生してください。"
             return
         }
-        val text = (speechTextOverride ?: novelInput.text.toString()).trim()
+        val originalText = (speechTextOverride ?: novelInput.text.toString()).trim()
+        val text = applyPronunciationDictionary(originalText)
         if (text.isBlank()) {
             statusText.text = "読み上げる本文がありません。"
             return
@@ -682,10 +691,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val title = item.optString("title", "無題の小説")
         AlertDialog.Builder(this)
             .setTitle(title)
-            .setItems(arrayOf("作品名・作者名を変更", "この小説を削除")) { _, choice ->
+            .setItems(arrayOf("作品名・作者名を変更", "本棚を変更", "この小説を削除")) { _, choice ->
                 when (choice) {
                     0 -> renameSavedStory(index)
-                    1 -> confirmDeleteSavedStory(index)
+                    1 -> chooseShelfForStory(index)
+                    2 -> confirmDeleteSavedStory(index)
                 }
             }
             .setNegativeButton("戻る") { _, _ -> showManageSavedStoriesDialog() }
@@ -753,6 +763,218 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             .show()
+    }
+
+    private fun loadShelves(): JSONArray {
+        return try { JSONArray(prefs.getString("bookshelves", "[]")) } catch (_: Exception) { JSONArray() }
+    }
+
+    private fun saveShelves(shelves: JSONArray) {
+        prefs.edit().putString("bookshelves", shelves.toString()).apply()
+    }
+
+    private fun showBookshelfDialog() {
+        val shelves = loadShelves()
+        val labels = Array(shelves.length() + 1) { i ->
+            if (i == 0) "すべての小説" else shelves.optJSONObject(i - 1)?.optString("name", "名称未設定") ?: "名称未設定"
+        }
+        AlertDialog.Builder(this).setTitle("本棚")
+            .setItems(labels) { _, which ->
+                if (which == 0) showLibrarySortDialog(null)
+                else showLibrarySortDialog(shelves.optJSONObject(which - 1)?.optString("id"))
+            }
+            .setNeutralButton("本棚を編集") { _, _ -> showShelfManagementDialog() }
+            .setNegativeButton("閉じる", null).show()
+    }
+
+    private fun showShelfManagementDialog() {
+        val shelves = loadShelves()
+        val labels = Array(shelves.length()) { i -> shelves.optJSONObject(i)?.optString("name", "名称未設定") ?: "名称未設定" }
+        AlertDialog.Builder(this).setTitle("本棚の管理")
+            .setItems(labels) { _, which -> showShelfOptions(which) }
+            .setPositiveButton("新しい本棚を作成") { _, _ -> promptShelfName(null) }
+            .setNegativeButton("閉じる", null).show()
+    }
+
+    private fun showShelfOptions(index: Int) {
+        val shelf = loadShelves().optJSONObject(index) ?: return
+        AlertDialog.Builder(this).setTitle(shelf.optString("name"))
+            .setItems(arrayOf("名前を変更", "本棚を削除")) { _, choice ->
+                if (choice == 0) promptShelfName(index) else confirmDeleteShelf(index)
+            }
+            .setNegativeButton("戻る") { _, _ -> showShelfManagementDialog() }.show()
+    }
+
+    private fun promptShelfName(index: Int?) {
+        val shelves = loadShelves()
+        val input = EditText(this).apply {
+            hint = "本棚の名前"
+            if (index != null) setText(shelves.optJSONObject(index)?.optString("name"))
+        }
+        AlertDialog.Builder(this).setTitle(if (index == null) "本棚を作成" else "本棚名を変更")
+            .setView(input).setNegativeButton("キャンセル", null)
+            .setPositiveButton("保存") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isBlank()) statusText.text = "本棚名を入力してください。"
+                else {
+                    if (index == null) shelves.put(JSONObject().apply {
+                        put("id", "shelf_" + System.currentTimeMillis())
+                        put("name", name)
+                    }) else shelves.optJSONObject(index)?.put("name", name)
+                    saveShelves(shelves)
+                    statusText.text = "本棚を保存しました。"
+                }
+            }.show()
+    }
+
+    private fun confirmDeleteShelf(index: Int) {
+        val shelves = loadShelves()
+        val shelf = shelves.optJSONObject(index) ?: return
+        val shelfId = shelf.optString("id")
+        AlertDialog.Builder(this).setTitle("本棚を削除しますか？")
+            .setMessage("本棚だけを削除します。中の小説は削除せず「未分類」に戻します。")
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("削除") { _, _ ->
+                val updatedShelves = JSONArray()
+                for (i in 0 until shelves.length()) if (i != index) shelves.optJSONObject(i)?.let { updatedShelves.put(it) }
+                saveShelves(updatedShelves)
+                val stories = loadStoryRecords()
+                for (i in 0 until stories.length()) stories.optJSONObject(i)?.let {
+                    if (it.optString("shelfId") == shelfId) it.remove("shelfId")
+                }
+                prefs.edit().putString("saved_stories", stories.toString()).apply()
+                statusText.text = "本棚を削除しました。小説は未分類に戻しました。"
+            }.show()
+    }
+
+    private fun chooseShelfForStory(index: Int) {
+        val stories = loadStoryRecords()
+        val story = stories.optJSONObject(index) ?: return
+        val shelves = loadShelves()
+        val labels = Array(shelves.length() + 1) { i ->
+            if (i == 0) "未分類" else shelves.optJSONObject(i - 1)?.optString("name", "名称未設定") ?: "名称未設定"
+        }
+        val currentId = story.optString("shelfId")
+        val selected = (0 until shelves.length()).firstOrNull { shelves.optJSONObject(it)?.optString("id") == currentId }?.plus(1) ?: 0
+        AlertDialog.Builder(this).setTitle("「${story.optString("title")}」の本棚")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                if (which == 0) story.remove("shelfId") else story.put("shelfId", shelves.optJSONObject(which - 1)?.optString("id"))
+                prefs.edit().putString("saved_stories", stories.toString()).apply()
+                statusText.text = "本棚を変更しました。"
+                dialog.dismiss()
+            }.setNegativeButton("キャンセル", null).show()
+    }
+
+    private fun showLibrarySortDialog(shelfId: String?) {
+        val labels = arrayOf("保存日が新しい順", "作品名順", "作者名順", "最終読書日時が新しい順")
+        AlertDialog.Builder(this).setTitle("小説の並べ替え")
+            .setItems(labels) { _, which -> showSortedStories(shelfId, which) }
+            .setNegativeButton("閉じる", null).show()
+    }
+
+    private fun showSortedStories(shelfId: String?, sortMode: Int) {
+        val records = loadStoryRecords()
+        val items = (0 until records.length()).mapNotNull { records.optJSONObject(it) }
+            .filter { shelfId == null || it.optString("shelfId") == shelfId }
+            .sortedWith(when (sortMode) {
+                1 -> compareBy<JSONObject> { it.optString("title").lowercase(Locale.ROOT) }
+                2 -> compareBy<JSONObject> { it.optString("author").lowercase(Locale.ROOT) }
+                3 -> compareByDescending<JSONObject> { it.optLong("lastReadAt", 0L) }
+                else -> compareByDescending<JSONObject> { it.optLong("savedAt", 0L) }
+            })
+        if (items.isEmpty()) { statusText.text = "この本棚に小説はありません。"; return }
+        val labels = items.map {
+            val author = it.optString("author")
+            if (author.isBlank()) it.optString("title") else it.optString("title") + " — " + author
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("小説一覧")
+            .setItems(labels) { _, which ->
+                val id = items[which].optString("id")
+                val current = loadStoryRecords()
+                val item = (0 until current.length()).mapNotNull { current.optJSONObject(it) }.firstOrNull { it.optString("id") == id }
+                if (item != null) openSavedStory(item)
+            }.setNegativeButton("閉じる", null).show()
+    }
+
+    private fun openSavedStory(item: JSONObject) {
+        try {
+            val file = java.io.File(java.io.File(filesDir, "novels"), item.optString("fileName"))
+            if (!file.isFile) throw IllegalStateException("保存ファイルがありません")
+            stopReading()
+            novelInput.setText(file.readText(Charsets.UTF_8))
+            speechTextOverride = null
+            urlInput.setText(item.optString("sourceUrl"))
+            currentStoryId = item.optString("id").takeIf { it.isNotBlank() }
+            prefs.edit().putString("current_story_id", currentStoryId).apply()
+            statusText.text = "「${item.optString("title")}」を開きました。再開ボタンで前回の続きから読めます。"
+            saveSettings()
+        } catch (_: Exception) { statusText.text = "保存した小説を開けませんでした。" }
+    }
+
+    private fun loadPronunciationEntries(): JSONArray {
+        return try { JSONArray(prefs.getString("pronunciation_dictionary", "[]")) } catch (_: Exception) { JSONArray() }
+    }
+
+    private fun showDictionaryDialog() {
+        val entries = loadPronunciationEntries()
+        val labels = Array(entries.length()) { i ->
+            val e = entries.optJSONObject(i) ?: JSONObject()
+            e.optString("word") + " → " + e.optString("reading")
+        }
+        AlertDialog.Builder(this).setTitle("読み辞書")
+            .setItems(labels) { _, which -> showDictionaryEntryOptions(which) }
+            .setPositiveButton("単語を登録") { _, _ -> promptDictionaryEntry(null) }
+            .setNegativeButton("閉じる", null).show()
+    }
+
+    private fun showDictionaryEntryOptions(index: Int) {
+        val entries = loadPronunciationEntries()
+        val entry = entries.optJSONObject(index) ?: return
+        AlertDialog.Builder(this).setTitle(entry.optString("word"))
+            .setItems(arrayOf("読みを編集", "登録を削除")) { _, choice ->
+                if (choice == 0) promptDictionaryEntry(index) else {
+                    val updated = JSONArray()
+                    for (i in 0 until entries.length()) if (i != index) entries.optJSONObject(i)?.let { updated.put(it) }
+                    prefs.edit().putString("pronunciation_dictionary", updated.toString()).apply()
+                    statusText.text = "読み辞書の登録を削除しました。"
+                }
+            }.setNegativeButton("戻る") { _, _ -> showDictionaryDialog() }.show()
+    }
+
+    private fun promptDictionaryEntry(index: Int?) {
+        val entries = loadPronunciationEntries()
+        val old = if (index != null) entries.optJSONObject(index) else null
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val word = EditText(this).apply { hint = "本文中の単語・表記"; old?.let { setText(it.optString("word")) } }
+        val reading = EditText(this).apply { hint = "読み仮名（ひらがな推奨）"; old?.let { setText(it.optString("reading")) } }
+        panel.addView(word); panel.addView(reading)
+        AlertDialog.Builder(this).setTitle(if (index == null) "読みを登録" else "読みを編集")
+            .setView(panel).setNegativeButton("キャンセル", null)
+            .setPositiveButton("保存") { _, _ ->
+                val w = word.text.toString().trim()
+                val r = reading.text.toString().trim()
+                if (w.isBlank() || r.isBlank()) statusText.text = "単語と読みの両方を入力してください。"
+                else {
+                    val updated = JSONArray()
+                    for (i in 0 until entries.length()) if (i != index) entries.optJSONObject(i)?.let { updated.put(it) }
+                    updated.put(JSONObject().apply { put("word", w); put("reading", r) })
+                    prefs.edit().putString("pronunciation_dictionary", updated.toString()).apply()
+                    statusText.text = "「" + w + "」の読みを登録しました。"
+                }
+            }.show()
+    }
+
+    private fun applyPronunciationDictionary(source: String): String {
+        val entries = loadPronunciationEntries()
+        val rules = (0 until entries.length()).mapNotNull { entries.optJSONObject(it) }
+            .map { it.optString("word") to it.optString("reading") }
+            .filter { it.first.isNotBlank() && it.second.isNotBlank() }
+            .sortedByDescending { it.first.length }
+        var result = source
+        for ((word, reading) in rules) {
+            result = result.replace(Regex(Regex.escape(word)), java.util.regex.Matcher.quoteReplacement(reading))
+        }
+        return result
     }
 
     private fun findCurrentStoryRecord(): JSONObject? {
