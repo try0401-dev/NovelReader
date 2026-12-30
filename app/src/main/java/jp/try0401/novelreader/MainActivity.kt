@@ -489,16 +489,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (current.isNotEmpty()) result.add(current.toString())
         }
 
+        // 青空文庫の長い区切り記号は、前後の空白行とまとめて専用待機にする。
+        val normalizedText = text.replace(
+            Regex("\\n[ \\t]*\\n*__NOVEL_READER_LONG_PAUSE__\\n[ \\t]*\\n*"),
+            longPauseToken
+        )
         // 2行以上の連続改行を空白行として扱い、空白行1行につき1.2秒待つ。
-        val blankLinePattern = Regex("\\n[ \\t]*\\n+")
+        val pausePattern = Regex("__NOVEL_READER_LONG_PAUSE__|\\n[ \\t]*\\n+")
         var lastIndex = 0
-        for (match in blankLinePattern.findAll(text)) {
-            addSpeechText(text.substring(lastIndex, match.range.first))
-            val blankLines = (match.value.count { it == '\n' } - 1).coerceAtLeast(1)
-            result.add("__NOVEL_READER_PAUSE_${blankLines * 1200L}__")
+        for (match in pausePattern.findAll(normalizedText)) {
+            addSpeechText(normalizedText.substring(lastIndex, match.range.first))
+            if (match.value == longPauseToken) {
+                result.add(longPauseToken)
+            } else {
+                val blankLines = (match.value.count { it == '\n' } - 1).coerceAtLeast(1)
+                result.add("__NOVEL_READER_PAUSE_${blankLines * 1200L}__")
+            }
             lastIndex = match.range.last + 1
         }
-        addSpeechText(text.substring(lastIndex))
+        addSpeechText(normalizedText.substring(lastIndex))
 
         return result.filter { it.isNotBlank() }
     }
