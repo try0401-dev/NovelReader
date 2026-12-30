@@ -121,6 +121,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 speechTextOverride = null
+                currentStoryId = null
+                prefs.edit().remove("current_story_id").apply()
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -358,6 +360,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runOnUiThread {
                         if (utteranceId == activeNovelUtteranceId) {
                             chunkOffset = (activeUtteranceStartOffset + end).coerceIn(0, chunks.getOrNull(chunkIndex)?.length ?: 0)
+                            saveCurrentStoryPosition()
                         }
                     }
                 }
@@ -368,6 +371,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (utteranceId == activeNovelUtteranceId && !paused && chunkIndex < chunks.size) {
                         chunkIndex++
                         chunkOffset = 0
+                        saveCurrentStoryPosition()
                         speakCurrentChunk()
                     }
                 }
@@ -390,6 +394,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private var activeNovelUtteranceId: String? = null
     private var activeUtteranceStartOffset = 0
+    private var currentStoryId: String? = null
 
     private fun startReading(resume: Boolean) {
         if (!ttsReady) {
@@ -401,10 +406,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "読み上げる本文がありません。"
             return
         }
-        if (!resume || chunks.isEmpty()) {
+        if (!resume) {
             chunks = splitText(text)
             chunkIndex = 0
             chunkOffset = 0
+            saveCurrentStoryPosition()
+        } else if (chunks.isEmpty()) {
+            chunks = splitText(text)
+            val savedPosition = findCurrentStoryRecord()
+            chunkIndex = savedPosition?.optInt("lastChunkIndex", 0) ?: 0
+            chunkOffset = savedPosition?.optInt("lastChunkOffset", 0) ?: 0
+            chunkIndex = chunkIndex.coerceIn(0, chunks.size)
+            if (chunkIndex < chunks.size) {
+                chunkOffset = chunkOffset.coerceIn(0, chunks[chunkIndex].length)
+            } else {
+                chunkOffset = 0
+            }
         } else if (!paused && chunkIndex >= chunks.size) {
             chunkIndex = 0
             chunkOffset = 0
@@ -431,6 +448,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "読み上げが終了しました。"
             paused = false
             chunkOffset = 0
+            saveCurrentStoryPosition()
             activeNovelUtteranceId = null
             return
         }
@@ -454,6 +472,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (ttsReady && chunks.isNotEmpty() && !paused && tts.isSpeaking) {
             paused = true
             tts.stop()
+            saveCurrentStoryPosition()
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
             if (announceTimeOnPause) {
                 val timeText = SimpleDateFormat("H時 mm分", Locale.JAPAN).format(Date())
@@ -571,8 +590,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         put("sourceUrl", urlInput.text.toString().trim())
                         put("savedAt", System.currentTimeMillis())
                         put("fileName", textFile.name)
+                        put("lastChunkIndex", 0)
+                        put("lastChunkOffset", 0)
+                        put("lastReadAt", 0L)
                     })
-                    prefs.edit().putString("saved_stories", records.toString()).apply()
+                    prefs.edit()
+                        .putString("saved_stories", records.toString())
+                        .putString("current_story_id", id)
+                        .apply()
+                    currentStoryId = id
                     statusText.text = "「$title」を端末に保存しました。"
                 } catch (_: Exception) {
                     statusText.text = "小説を保存できませんでした。端末の空き容量を確認してください。"
@@ -616,7 +642,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     novelInput.setText(file.readText(Charsets.UTF_8))
                     speechTextOverride = null
                     urlInput.setText(item.optString("sourceUrl"))
-                    statusText.text = "「${item.optString("title")}」を開きました。オフラインで読み上げできます。"
+                    currentStoryId = item.optString("id").takeIf { it.isNotBlank() }
+                    prefs.edit().putString("current_story_id", currentStoryId).apply()
+                    statusText.text = "「${item.optString("title")}」を開きました。再開ボタンで前回の続きから読めます。"
                     saveSettings()
                 } catch (_: Exception) {
                     statusText.text = "保存した小説を開けませんでした。"
@@ -727,10 +755,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    private fun findCurrentStoryRecord(): JSONObject? {
+        val storyId = currentStoryId ?: return null
+        val records = loadStoryRecords()
+        for (index in 0 until records.length()) {
+            val item = records.optJSONObject(index) ?: continue
+            if (item.optString("id") == storyId) return item
+        }
+        return null
+    }
+
+    private fun saveCurrentStoryPosition() {
+        val storyId = currentStoryId ?: return
+        val records = loadStoryRecords()
+        var updated = false
+        for (index in 0 until records.length()) {
+            val item = records.optJSONObject(index) ?: continue
+            if (item.optString("id") == storyId) {
+                item.put("lastChunkIndex", chunkIndex)
+                item.put("lastChunkOffset", chunkOffset)
+                item.put("lastReadAt", System.currentTimeMillis())
+                updated = true
+                break
+            }
+        }
+        if (updated) prefs.edit().putString("saved_stories", records.toString()).apply()
+    }
+
     private fun restoreSettings() {
         urlInput.setText(prefs.getString("url", ""))
         novelInput.setText(prefs.getString("text", ""))
         speechTextOverride = prefs.getString("speech_text_override", null)
+        currentStoryId = prefs.getString("current_story_id", null)
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
         announceTimeOnPause = prefs.getBoolean("announce_time_on_pause", false)
