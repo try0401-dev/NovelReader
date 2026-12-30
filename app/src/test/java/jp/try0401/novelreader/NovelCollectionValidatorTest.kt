@@ -27,7 +27,10 @@ class NovelCollectionValidatorTest {
     @Test
     fun rejectsWorkWithMissingSeries() {
         val result = NovelCollectionValidator.validate(
-            NovelCollection(works = listOf(work.copy(seriesId = "missing")))
+            NovelCollection(
+                series = listOf(series),
+                works = listOf(work.copy(seriesId = "missing"))
+            )
         )
         assertNotNull(result)
     }
@@ -44,7 +47,11 @@ class NovelCollectionValidatorTest {
     fun rejectsDuplicateEpisodeOrderWithinOneWork() {
         val second = episode.copy(id = "e2", title = "第2話")
         val result = NovelCollectionValidator.validate(
-            NovelCollection(works = listOf(work), episodes = listOf(episode, second))
+            NovelCollection(
+                series = listOf(series),
+                works = listOf(work),
+                episodes = listOf(episode, second)
+            )
         )
         assertNotNull(result)
     }
@@ -55,6 +62,7 @@ class NovelCollectionValidatorTest {
         val otherEpisode = episode.copy(id = "e2", workId = "w2")
         assertNull(NovelCollectionValidator.validate(
             NovelCollection(
+                series = listOf(series),
                 works = listOf(work, otherWork),
                 episodes = listOf(episode, otherEpisode)
             )
@@ -65,7 +73,11 @@ class NovelCollectionValidatorTest {
     fun downloadedEpisodeMustHaveFileName() {
         val invalid = episode.copy(downloadState = EpisodeDownloadState.DOWNLOADED)
         assertNotNull(NovelCollectionValidator.validate(
-            NovelCollection(works = listOf(work), episodes = listOf(invalid))
+            NovelCollection(
+                series = listOf(series),
+                works = listOf(work),
+                episodes = listOf(invalid)
+            )
         ))
     }
 
