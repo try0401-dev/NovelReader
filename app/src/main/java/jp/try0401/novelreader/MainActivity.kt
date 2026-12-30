@@ -17,6 +17,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.text.TextWatcher
+import android.text.Editable
 import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -40,6 +42,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speed = 1.0f
     private var textSizeSp = 20f
     private var announceTimeOnPause = false
+    private var speechTextOverride: String? = null
     private var utteranceCounter = 0
     private val prefs by lazy { getSharedPreferences("novel_reader", MODE_PRIVATE) }
 
@@ -101,6 +104,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         content.addView(novelInput, LinearLayout.LayoutParams(-1, dp(300)).apply {
             bottomMargin = dp(12)
+        })
+        novelInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                speechTextOverride = null
+            }
+            override fun afterTextChanged(s: Editable?) {}
         })
 
         content.addView(sectionLabel("読み上げ"))
@@ -179,12 +189,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         hiddenWebView.settings.domStorageEnabled = true
         hiddenWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
-                view.evaluateJavascript("document.body ? document.body.innerText : ''") { result ->
+                val extractionScript = """
+                    (function() {
+                      if (!document.body) return JSON.stringify(["", ""]);
+                      const displayText = document.body.innerText || "";
+                      const clone = document.body.cloneNode(true);
+                      clone.querySelectorAll("rp").forEach(node => node.remove());
+                      clone.querySelectorAll("ruby").forEach(ruby => {
+                        const rt = ruby.querySelector("rt");
+                        const reading = rt ? (rt.innerText || rt.textContent || "") : (ruby.textContent || "");
+                        ruby.replaceWith(document.createTextNode(reading));
+                      });
+                      const speechText = clone.innerText || clone.textContent || "";
+                      return JSON.stringify([displayText, speechText]);
+                    })();
+                """.trimIndent()
+                view.evaluateJavascript(extractionScript) { result ->
                     try {
-                        val pageText = JSONArray("[$result]").getString(0).trim()
+                        val encoded = JSONArray("[$result]").getString(0)
+                        val extracted = JSONArray(encoded)
+                        val pageText = extracted.optString(0).trim()
+                        val readingText = extracted.optString(1).trim()
                         if (pageText.isNotBlank()) {
                             novelInput.setText(pageText)
-                            statusText.text = "ページ本文を読み込みました。不要な部分は編集してから再生できます。"
+                            speechTextOverride = readingText.takeIf { it.isNotBlank() }
+                            statusText.text = "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。"
                             saveSettings()
                         } else {
                             statusText.text = "本文を取得できませんでした。このサイトは読み込みに対応していない可能性があります。"
@@ -269,7 +298,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "音声合成の準備中です。少し待ってから再生してください。"
             return
         }
-        val text = novelInput.text.toString().trim()
+        val text = (speechTextOverride ?: novelInput.text.toString()).trim()
         if (text.isBlank()) {
             statusText.text = "読み上げる本文がありません。"
             return
@@ -363,6 +392,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun restoreSettings() {
         urlInput.setText(prefs.getString("url", ""))
         novelInput.setText(prefs.getString("text", ""))
+        speechTextOverride = prefs.getString("speech_text_override", null)
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
         announceTimeOnPause = prefs.getBoolean("announce_time_on_pause", false)
@@ -381,6 +411,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .putFloat("text_size", textSizeSp)
             .putBoolean("announce_time_on_pause", announceTimeOnPause)
             .apply()
+        if (speechTextOverride != null) {
+            prefs.edit().putString("speech_text_override", speechTextOverride).apply()
+        } else {
+            prefs.edit().remove("speech_text_override").apply()
+        }
     }
 
     private fun sectionLabel(value: String) = TextView(this).apply {
