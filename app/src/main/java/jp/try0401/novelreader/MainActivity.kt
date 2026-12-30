@@ -223,10 +223,53 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onPageFinished(view: WebView, url: String) {
                 val extractionScript = """
                     (function() {
-                      if (!document.body) return JSON.stringify(["", ""]);
+                      if (!document.body) return JSON.stringify(["", "", "ページ内容がありません。"]);
                       const body = document.body;
+                      const host = location.hostname;
+                      const isNarou = host === "ncode.syosetu.com" || host === "novel18.syosetu.com";
+                      const isAozora = host.endsWith("aozora.gr.jp");
+
+                      // 小説家になろうは作品名・作者名・小説本文だけを抽出する。
+                      if (isNarou) {
+                        const titleNode = document.querySelector("h1.p-novel__title, .p-novel__title");
+                        const authorNode = document.querySelector(".p-novel__author a, .p-novel__author");
+                        const title = titleNode ? (titleNode.innerText || titleNode.textContent || "").trim() : "";
+                        const author = authorNode
+                          ? (authorNode.innerText || authorNode.textContent || "").replace(/^作者：\\s*/, "").trim()
+                          : "";
+
+                        let bodyNodes = Array.from(document.querySelectorAll(
+                          ".js-novel-text.p-novel__text:not(.p-novel__text--preface):not(.p-novel__text--afterword), " +
+                          ".p-novel__text:not(.p-novel__text--preface):not(.p-novel__text--afterword)"
+                        ));
+                        if (bodyNodes.length === 0) {
+                          const legacyBody = document.querySelector("#novel_honbun");
+                          if (legacyBody) bodyNodes = [legacyBody];
+                        }
+
+                        const bodyParts = bodyNodes.map(node => {
+                          const clone = node.cloneNode(true);
+                          clone.querySelectorAll("script, style, rp").forEach(child => child.remove());
+                          clone.querySelectorAll("ruby").forEach(ruby => {
+                            const rt = ruby.querySelector("rt");
+                            const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
+                            ruby.replaceWith(document.createTextNode(reading));
+                          });
+                          return (clone.innerText || clone.textContent || "").trim();
+                        }).filter(value => value.length > 0);
+
+                        if (bodyParts.length === 0) {
+                          return JSON.stringify(["", "", "小説本文を見つけられませんでした。ページ形式が変更された可能性があります。"]);
+                        }
+                        const parts = [];
+                        if (title) parts.push(title);
+                        if (author) parts.push("作者：" + author);
+                        parts.push(bodyParts.join("\\n\\n"));
+                        const novelOnlyText = parts.join("\\n\\n");
+                        return JSON.stringify([novelOnlyText, novelOnlyText, "小説家になろう：作品名・作者名・小説本文だけを抽出しました。"]);
+                      }
+
                       const displayText = body.innerText || "";
-                      const isAozora = location.hostname.endsWith("aozora.gr.jp");
                       const mainText = body.querySelector(".main_text");
                       const source = isAozora ? (mainText || body) : body;
                       const clone = source.cloneNode(true);
@@ -238,7 +281,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           .filter(node => (node.compareDocumentPosition(mainText) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
                           .map(node => (node.innerText || node.textContent || "").trim())
                           .filter(value => value && !seen.has(value) && seen.add(value))
-                          .join("\n");
+                          .join("\\n");
                       }
                       clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp").forEach(node => node.remove());
                       clone.querySelectorAll("ruby").forEach(ruby => {
@@ -247,7 +290,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         ruby.replaceWith(document.createTextNode(reading));
                       });
                       let speechText = (clone.innerText || clone.textContent || "").trim();
-                      if (headingText) speechText = headingText + "\n\n" + speechText;
+                      if (headingText) speechText = headingText + "\\n\\n" + speechText;
                       if (isAozora) {
                         const fullText = body.innerText || "";
                         const correction = "2011年2月14日修正";
@@ -259,9 +302,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                         const storyEnd = speechText.indexOf("底本：");
                         if (storyEnd >= 0) speechText = speechText.substring(0, storyEnd).trim();
-                        if (bibliographic) speechText += "\n\n__NOVEL_READER_LONG_PAUSE__\n\n" + bibliographic;
+                        if (bibliographic) speechText += "\\n\\n__NOVEL_READER_LONG_PAUSE__\\n\\n" + bibliographic;
                       }
-                      return JSON.stringify([displayText, speechText]);
+                      return JSON.stringify([displayText, speechText, "ページ本文を読み込みました。"]);
                     })();
                 """.trimIndent()
                 view.evaluateJavascript(extractionScript) { result ->
@@ -273,7 +316,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (pageText.isNotBlank()) {
                             novelInput.setText(pageText)
                             speechTextOverride = readingText.takeIf { it.isNotBlank() }
-                            statusText.text = "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。"
+                            statusText.text = extracted.optString(2).ifBlank { "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。" }
                             saveSettings()
                         } else {
                             statusText.text = "本文を取得できませんでした。このサイトは読み込みに対応していない可能性があります。"
