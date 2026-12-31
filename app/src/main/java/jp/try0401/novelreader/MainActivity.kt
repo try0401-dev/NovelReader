@@ -1865,8 +1865,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val content = episodeContentStore().load(episode.id)
                 ?: throw IllegalStateException("保存本文がありません")
             stopReading()
-            novelInput.setText(content.displayText)
-            speechTextOverride = content.speechText.takeIf { it != content.displayText }
+            val work = collectionStore().load().works.firstOrNull { it.id == episode.workId }
+            fun stripSavedHeader(value: String): String {
+                val lines = value.trim().lines().toMutableList()
+                if (work != null && lines.isNotEmpty() && lines.first().trim() == work.title.trim()) lines.removeAt(0)
+                while (lines.isNotEmpty() && lines.first().isBlank()) lines.removeAt(0)
+                if (lines.isNotEmpty() && lines.first().trim().startsWith("作者：")) lines.removeAt(0)
+                while (lines.isNotEmpty() && lines.first().isBlank()) lines.removeAt(0)
+                return lines.joinToString("\n").trim()
+            }
+            val displayBody = stripSavedHeader(content.displayText)
+            val speechBody = stripSavedHeader(content.speechText)
+            val normalizedSpeech = if (episode.orderIndex == 0 && work != null) {
+                listOf(work.title, work.author.takeIf { it.isNotBlank() }?.let { "作者：$it" }, speechBody)
+                    .filterNotNull().filter { it.isNotBlank() }.joinToString("\n\n")
+            } else speechBody
+            novelInput.setText(displayBody)
+            speechTextOverride = normalizedSpeech.takeIf { it != displayBody }
             currentStoryId = null
             currentEpisodeId = episode.id
             urlInput.setText(episode.url)
