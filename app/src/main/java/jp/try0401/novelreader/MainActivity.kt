@@ -1427,11 +1427,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
         }
-        val title = EditText(this).apply { hint = "作品名（必須）" }
-        val author = EditText(this).apply { hint = "作者名（任意）" }
+        val pageLines = novelInput.text.toString().lines().map { it.trim() }.filter { it.isNotBlank() }
+        val detectedTitle = pageLines.firstOrNull()
+            ?.takeIf { !it.startsWith("作者：") && it.length <= 160 }.orEmpty()
+        val detectedAuthor = pageLines.firstOrNull { it.startsWith("作者：") }
+            ?.removePrefix("作者：")?.trim().orEmpty()
+        val title = EditText(this).apply {
+            hint = "作品名（必須）"
+            setText(detectedTitle)
+        }
+        val author = EditText(this).apply {
+            hint = "作者名（任意）"
+            setText(detectedAuthor)
+        }
         val url = EditText(this).apply {
             hint = "作品ページのURL（任意）"
             maxLines = 2
+            setText(urlInput.text.toString().trim())
         }
         panel.addView(title)
         panel.addView(author)
