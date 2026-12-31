@@ -1139,11 +1139,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             val writingMode = if (verticalWritingEnabled) "vertical-rl" else "horizontal-tb"
+            val cssFontFamily = if (fontFamilyName == "default") "sans-serif" else fontFamilyName
             val html = """
                 <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
                 <style>
                 html, body { margin: 0; padding: 0; background: #ffffff; color: #222222; }
-                body { box-sizing: border-box; padding: ${readerMarginDp}px; font-family: '${fontFamilyName}';
+                body { box-sizing: border-box; padding: ${readerMarginDp}px; font-family: '${cssFontFamily}';
                        font-size: ${textSizeSp}px; line-height: ${lineSpacingMultiplier};
                        writing-mode: $writingMode; text-orientation: mixed; white-space: pre-wrap; }
                 ruby { ruby-position: over; }
