@@ -54,7 +54,7 @@ object KuromojiPronunciationAnalyzer {
             }
             paragraphStart = if (newline >= 0) newline + 1 else source.length
         }
-        results.distinctBy { "\${it.start}:\${it.end}:\${it.reading}" }
+        results.distinctBy { it.start.toString() + ":" + it.end + ":" + it.reading }
     }
 
     private fun toHiragana(value: String): String = buildString(value.length) {
