@@ -137,6 +137,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 speechTextOverride = null
                 currentStoryId = null
+                currentEpisodeId = null
                 prefs.edit().remove("current_story_id").apply()
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -585,6 +586,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         chunkIndex++
                         chunkOffset = 0
                         saveCurrentStoryPosition()
+                        saveCurrentEpisodePosition()
                         speakCurrentChunk()
                     }
                 }
@@ -637,8 +639,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else if (chunks.isEmpty()) {
             chunks = splitText(text)
             val savedPosition = findCurrentStoryRecord()
-            chunkIndex = savedPosition?.optInt("lastChunkIndex", 0) ?: 0
-            chunkOffset = savedPosition?.optInt("lastChunkOffset", 0) ?: 0
+            val savedEpisode = currentEpisodeId?.let { id ->
+                collectionStore().load().episodes.firstOrNull { it.id == id }
+            }
+            chunkIndex = savedEpisode?.lastChunkIndex
+                ?: savedPosition?.optInt("lastChunkIndex", 0) ?: 0
+            chunkOffset = savedEpisode?.lastChunkOffset
+                ?: savedPosition?.optInt("lastChunkOffset", 0) ?: 0
             chunkIndex = chunkIndex.coerceIn(0, chunks.size)
             if (chunkIndex < chunks.size) {
                 chunkOffset = chunkOffset.coerceIn(0, chunks[chunkIndex].length)
@@ -672,6 +679,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             paused = false
             chunkOffset = 0
             saveCurrentStoryPosition()
+            saveCurrentEpisodePosition()
             activeNovelUtteranceId = null
             return
         }
@@ -696,6 +704,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             paused = true
             tts.stop()
             saveCurrentStoryPosition()
+            saveCurrentEpisodePosition()
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
             if (announceTimeOnPause) {
                 val timeText = SimpleDateFormat("H時 mm分", Locale.JAPAN).format(Date())
@@ -705,6 +714,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun stopReading() {
+        saveCurrentEpisodePosition()
         speechHandler.removeCallbacksAndMessages(null)
         if (ttsReady) tts.stop()
         paused = false
@@ -1542,6 +1552,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (item.optString("id") == storyId) return item
         }
         return null
+    }
+
+    private fun saveCurrentEpisodePosition() {
+        val episodeId = currentEpisodeId ?: return
+        val store = collectionStore()
+        val episode = store.load().episodes.firstOrNull { it.id == episodeId } ?: return
+        store.updateEpisode(episode.copy(
+            lastChunkIndex = chunkIndex,
+            lastChunkOffset = chunkOffset,
+            lastReadAt = System.currentTimeMillis()
+        ))
     }
 
     private fun saveCurrentStoryPosition() {
