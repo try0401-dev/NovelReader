@@ -61,7 +61,7 @@ jobs:
 
       - name: Build APK
         env:
-          NOVELREADER_SIGNING_STORE_FILE: app/novelreader-signing.jks
+          NOVELREADER_SIGNING_STORE_FILE: novelreader-signing.jks
           NOVELREADER_SIGNING_STORE_PASSWORD: ${{ secrets.NOVELREADER_STORE_PASSWORD }}
           NOVELREADER_SIGNING_KEY_ALIAS: ${{ secrets.NOVELREADER_KEY_ALIAS }}
           NOVELREADER_SIGNING_KEY_PASSWORD: ${{ secrets.NOVELREADER_KEY_PASSWORD }}
