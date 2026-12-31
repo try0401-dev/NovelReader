@@ -35,6 +35,7 @@ import java.util.Locale
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
+    private lateinit var speechEngine: NovelSpeechEngine
     private lateinit var urlInput: EditText
     private lateinit var novelInput: EditText
     private lateinit var statusText: TextView
@@ -60,6 +61,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
+        speechEngine = AndroidTextToSpeechEngine(tts)
         buildScreen()
         restoreSettings()
         setupWebView()
@@ -177,7 +179,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     speed = 0.5f + progress * 0.1f
                     speedLabel.text = "読み上げ速度：%.1f倍".format(Locale.JAPAN, speed)
-                    if (ttsReady) tts.setSpeechRate(speed)
+                    if (ttsReady) speechEngine.setSpeechRate(speed)
                     saveSettings()
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -481,7 +483,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         ]);
                       }
 
-                      const displayText = body.innerText || "";
                       const mainText = body.querySelector(".main_text");
                       const source = isAozora ? (mainText || body) : body;
                       const clone = source.cloneNode(true);
@@ -495,28 +496,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           .filter(value => value && !seen.has(value) && seen.add(value))
                           .join("\n");
                       }
-                      clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp").forEach(node => node.remove());
+                      clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp, #bibliographical_information, .bibliographical_information, .bibliographical-information").forEach(node => node.remove());
                       clone.querySelectorAll("ruby").forEach(ruby => {
                         const rt = ruby.querySelector("rt");
                         const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
                         ruby.replaceWith(document.createTextNode(reading));
                       });
-                      let speechText = (clone.innerText || clone.textContent || "").trim();
-                      if (headingText) speechText = headingText + "\n\n" + speechText;
-                      if (isAozora) {
-                        const fullText = body.innerText || "";
-                        const correction = "2011年2月14日修正";
-                        const bottomIndex = fullText.indexOf("底本：");
-                        const correctionIndex = fullText.indexOf(correction, bottomIndex >= 0 ? bottomIndex : 0);
-                        let bibliographic = "";
-                        if (bottomIndex >= 0 && correctionIndex >= 0) {
-                          bibliographic = fullText.substring(bottomIndex, correctionIndex + correction.length).trim();
-                        }
-                        const storyEnd = speechText.indexOf("底本：");
-                        if (storyEnd >= 0) speechText = speechText.substring(0, storyEnd).trim();
-                        if (bibliographic) speechText += "\n\n__NOVEL_READER_LONG_PAUSE__\n\n" + bibliographic;
-                      }
-                      return JSON.stringify([displayText, speechText, "ページ本文を読み込みました。"]);
+                      let storyText = (clone.innerText || clone.textContent || "").trim();
+                      // 青空文庫の底本・入力者等の書誌情報は本文から除外する。
+                      const bibliographyIndex = storyText.search(/(?:^|\n)底本[：:]/);
+                      if (bibliographyIndex >= 0) storyText = storyText.substring(0, bibliographyIndex).trim();
+                      const displayText = [headingText, storyText].filter(Boolean).join("\n\n");
+                      const speechText = displayText;
+                      return JSON.stringify([displayText, speechText, isAozora ? "青空文庫：作品見出しと本文を抽出しました。書誌情報は読み上げ対象から除外しました。" : "ページ本文を読み込みました。"]);
                     })();
                 """.trimIndent()
                 view.evaluateJavascript(extractionScript) { result ->
@@ -680,7 +672,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts.setLanguage(Locale.JAPAN)
+            val result = speechEngine.setLanguage(Locale.JAPAN)
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
                 result != TextToSpeech.LANG_NOT_SUPPORTED
             if (ttsReady) {
@@ -693,7 +685,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "音声合成エンジンを初期化できませんでした。"
         }
 
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        speechEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
 
             override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
@@ -834,19 +826,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val id = "novel_${chunkIndex}_${utteranceCounter++}"
         activeNovelUtteranceId = id
         activeUtteranceStartOffset = offset
-        tts.speak(remaining, TextToSpeech.QUEUE_FLUSH, null, id)
+        speechEngine.speak(remaining, TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
     private fun pauseReading() {
-        if (ttsReady && chunks.isNotEmpty() && !paused && tts.isSpeaking) {
+        if (ttsReady && chunks.isNotEmpty() && !paused && speechEngine.isSpeaking) {
             paused = true
-            tts.stop()
+            speechEngine.stop()
             saveCurrentStoryPosition()
             saveCurrentEpisodePosition()
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
             if (announceTimeOnPause) {
                 val timeText = SimpleDateFormat("H時 mm分", Locale.JAPAN).format(Date())
-                tts.speak("${timeText}です。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
+                speechEngine.speak("${timeText}です。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
             }
         }
     }
@@ -2131,7 +2123,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         speechHandler.removeCallbacksAndMessages(null)
         if (::tts.isInitialized) {
             tts.stop()
-            tts.shutdown()
+            speechEngine.shutdown()
         }
         if (::hiddenWebView.isInitialized) hiddenWebView.destroy()
         super.onDestroy()
