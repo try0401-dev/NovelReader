@@ -289,6 +289,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { showReaderSettingsDialog() }
         }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
+            text = "ルビ表示：ON/OFF"
+            setOnClickListener {
+                rubyDisplayEnabled = !rubyDisplayEnabled
+                applyRubyAnnotations()
+                if (verticalWritingEnabled) applyReaderDisplaySettings()
+                saveSettings()
+                statusText.text = if (rubyDisplayEnabled) "ルビを表示します。" else "ルビを非表示にしました。"
+            }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
             text = "読み辞書を管理"
             setOnClickListener { showDictionaryDialog() }
         }, marginParams(bottom = 8))
