@@ -233,6 +233,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "シリーズ・作品・エピソード管理"
             setOnClickListener { showNovelCollectionsDialog() }
         }, marginParams(bottom = 8))
+        val quickAccessRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        quickAccessRow.addView(actionButton("お気に入り作品") { showFavoriteWorksDialog() }, weightedParams())
+        quickAccessRow.addView(actionButton("閲覧履歴") { showReadingHistoryDialog() }, weightedParams())
+        content.addView(quickAccessRow, marginParams(bottom = 8))
         content.addView(Button(this).apply {
             text = "読み辞書を管理"
             setOnClickListener { showDictionaryDialog() }
@@ -1555,21 +1559,53 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val episodes = collection.episodes
             .filter { it.workId == workId }
             .sortedBy { it.orderIndex }
-        val labels = episodes.map { episode ->
+        val visibleEpisodes = episodes.filter { it.archivedAt == null }
+        val labels = visibleEpisodes.map { episode ->
             val state = when (episode.downloadState) {
                 EpisodeDownloadState.DOWNLOADED -> "保存済み"
-                EpisodeDownloadState.DOWNLOADING -> "ダウンロード中"
+                EpisodeDownloadState.DOWNLOADING -> "取得中"
                 EpisodeDownloadState.FAILED -> "失敗"
                 EpisodeDownloadState.NOT_DOWNLOADED -> "未保存"
             }
-            "${episode.orderIndex + 1}. ${episode.title} — ${state}"
-        }.toMutableList()
-        if (labels.isEmpty()) labels.add("エピソードはまだ登録されていません")
+            val readState = if (episode.isRead) "✓既読" else "未読"
+            "${episode.orderIndex + 1}. ${episode.title} — ${readState}・${state}"
+        } + listOf(
+            "アーカイブを表示",
+            "本棚を変更",
+            if (work.isFavorite) "お気に入りを解除" else "お気に入りに追加"
+        )
+        val adapter = object : ArrayAdapter<String>(
+            this,
+            android.R.layout.simple_list_item_1,
+            labels
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val row = super.getView(position, convertView, parent) as TextView
+                if (position < visibleEpisodes.size) {
+                    row.setTextColor(
+                        if (visibleEpisodes[position].isRead) 0xFF888888.toInt()
+                        else 0xFF222222.toInt()
+                    )
+                } else {
+                    row.setTextColor(0xFF222222.toInt())
+                }
+                return row
+            }
+        }
         AlertDialog.Builder(this)
             .setTitle("作品：${work.title}")
-            .setItems((labels + "本棚を変更").toTypedArray()) { _, which ->
-                if (which < episodes.size) showEpisodeDetailsDialog(episodes[which])
-                else promptChooseShelfForWork(workId)
+            .setAdapter(adapter) { _, which ->
+                when {
+                    which < visibleEpisodes.size -> showEpisodeDetailsDialog(visibleEpisodes[which])
+                    which == visibleEpisodes.size -> showArchivedEpisodesDialog(workId)
+                    which == visibleEpisodes.size + 1 -> promptChooseShelfForWork(workId)
+                    else -> {
+                        val next = !work.isFavorite
+                        statusText.text = if (collectionStore().setFavorite(workId, next)) {
+                            if (next) "お気に入りに追加しました。" else "お気に入りを解除しました。"
+                        } else "お気に入り状態を変更できませんでした。"
+                    }
+                }
             }
             .setPositiveButton("本文をまとめて保存") { _, _ ->
                 showBatchDownloadDialog(workId)
@@ -1581,6 +1617,54 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (work.seriesId != null) showSeriesWorksDialog(work.seriesId)
                 else showNovelCollectionsDialog()
             }
+            .show()
+    }
+
+    private fun showArchivedEpisodesDialog(workId: String) {
+        val work = collectionStore().load().works.firstOrNull { it.id == workId } ?: return
+        val archived = collectionStore().load().episodes
+            .filter { it.workId == workId && it.archivedAt != null }
+            .sortedBy { it.orderIndex }
+        val labels = archived.map { "${it.orderIndex + 1}. ${it.title} — 既読・アーカイブ" }
+        AlertDialog.Builder(this)
+            .setTitle("アーカイブ：${work.title}")
+            .setItems(labels.toTypedArray()) { _, which ->
+                archived.getOrNull(which)?.let { showEpisodeDetailsDialog(it) }
+            }
+            .setNegativeButton("戻る") { _, _ -> showWorkEpisodesDialog(workId) }
+            .show()
+    }
+
+    private fun showFavoriteWorksDialog() {
+        val favorites = collectionStore().load().works
+            .filter { it.isFavorite }
+            .sortedByDescending { it.createdAt }
+        val labels = favorites.map { "${it.title} — ${it.author}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("お気に入り作品")
+            .setItems(labels) { _, which ->
+                favorites.getOrNull(which)?.let { showWorkEpisodesDialog(it.id) }
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showReadingHistoryDialog() {
+        val collection = collectionStore().load()
+        val workById = collection.works.associateBy { it.id }
+        val history = collection.episodes
+            .filter { it.lastReadAt > 0L && it.downloadState == EpisodeDownloadState.DOWNLOADED }
+            .sortedByDescending { it.lastReadAt }
+        val labels = history.map { episode ->
+            val workTitle = workById[episode.workId]?.title ?: "作品不明"
+            "${workTitle} / ${episode.title}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("閲覧履歴")
+            .setItems(labels) { _, which ->
+                history.getOrNull(which)?.let { openEpisodeContent(it) }
+            }
+            .setNegativeButton("閉じる", null)
             .show()
     }
 
