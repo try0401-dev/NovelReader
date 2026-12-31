@@ -326,7 +326,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                         const bodyParts = bodyNodes.map(node => {
                           const displayClone = node.cloneNode(true);
-                          displayClone.querySelectorAll("script, style, rp").forEach(child => child.remove());
+                          displayClone.querySelectorAll("script, style, rt, rp").forEach(child => child.remove());
                           const display = (displayClone.innerText || displayClone.textContent || "").trim();
 
                           const speechClone = node.cloneNode(true);
@@ -395,7 +395,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           return JSON.stringify(["", "", siteLabel + "：小説本文の領域を特定できませんでした。ページ全体は読み上げません。"]);
                         }
                         const siteDisplayClone = siteBody.cloneNode(true);
-                        siteDisplayClone.querySelectorAll("script, style, nav, button, .広告, .ad, .advertisement, rp").forEach(node => node.remove());
+                        siteDisplayClone.querySelectorAll("script, style, nav, button, .広告, .ad, .advertisement, rt, rp").forEach(node => node.remove());
                         const siteDisplay = (siteDisplayClone.innerText || siteDisplayClone.textContent || "").trim();
 
                         const siteSpeechClone = siteBody.cloneNode(true);
@@ -465,7 +465,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         const scoredCandidates = candidates.map(node => {
                           const clone = node.cloneNode(true);
                           clone.querySelectorAll(removeSelectors.join(",")).forEach(child => child.remove());
-                          clone.querySelectorAll("rp").forEach(child => child.remove());
+                          clone.querySelectorAll("rt, rp").forEach(child => child.remove());
                           const text = (clone.innerText || clone.textContent || "").trim();
                           const paragraphs = clone.querySelectorAll("p").length;
                           const links = Array.from(clone.querySelectorAll("a"))
@@ -488,7 +488,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                         const selected = scoredCandidates[0].node.cloneNode(true);
                         selected.querySelectorAll(removeSelectors.join(",")).forEach(child => child.remove());
-                        const displayStory = (selected.innerText || selected.textContent || "").trim();
+                        const displayClone = selected.cloneNode(true);
+                        displayClone.querySelectorAll("rt, rp").forEach(child => child.remove());
+                        const displayStory = (displayClone.innerText || displayClone.textContent || "").trim();
                         selected.querySelectorAll("ruby").forEach(ruby => {
                           const rt = ruby.querySelector("rt");
                           const reading = rt
@@ -533,7 +535,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           .filter(value => value && !seen.has(value) && seen.add(value))
                           .join("\n");
                       }
-                      clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rp, #bibliographical_information, .bibliographical_information, .bibliographical-information").forEach(node => node.remove());
+                      clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rt, rp, #bibliographical_information, .bibliographical_information, .bibliographical-information").forEach(node => node.remove());
                       clone.querySelectorAll("ruby").forEach(ruby => {
                         const rt = ruby.querySelector("rt");
                         const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
@@ -2012,6 +2014,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (choice == 0) promptDictionaryEntry(index) else {
                     val updated = entries.filterIndexed { i, _ -> i != index }
                     prefs.edit().putString("pronunciation_dictionary", PronunciationDictionary.encode(updated)).apply()
+                    applyRubyAnnotations()
                     statusText.text = "読み辞書の登録を削除しました。"
                 }
             }.setNegativeButton("戻る") { _, _ -> showDictionaryDialog() }.show()
@@ -2055,7 +2058,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setPositiveButton("保存") { _, _ ->
                 val w = word.text.toString().trim()
                 val r = reading.text.toString().trim()
-                val targetWorkId = if (workOnly.isChecked) currentWorkId ?: old?.workId else null
+                val targetWorkId = if (workOnly.isChecked) old?.workId ?: currentWorkId else null
                 if (w.isBlank() || r.isBlank()) {
                     statusText.text = "単語と読みの両方を入力してください。"
                 } else if (workOnly.isChecked && targetWorkId == null) {
@@ -2065,6 +2068,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (index != null && index in updated.indices) updated.removeAt(index)
                     updated.add(PronunciationRule(w, r, targetWorkId))
                     prefs.edit().putString("pronunciation_dictionary", PronunciationDictionary.encode(updated)).apply()
+                    applyRubyAnnotations()
                     statusText.text = if (targetWorkId == null) {
                         "「${w}」を共通辞書に登録しました。"
                     } else {
