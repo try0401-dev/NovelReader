@@ -249,8 +249,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                       const isNarou = host === "ncode.syosetu.com" || host === "novel18.syosetu.com";
                       const isAozora = host.endsWith("aozora.gr.jp");
 
-                      // 小説家になろうは作品名・作者名・小説本文だけを抽出する。
+                      // 小説家になろうの作品トップ（/nコード/）は本文ではなく話一覧として扱う。
                       if (isNarou) {
+                        const pathParts = location.pathname.split("/").filter(Boolean);
+                        const isNarouTop = pathParts.length === 1 && /^n[a-z0-9]+$/i.test(pathParts[0]);
+                        if (isNarouTop) {
+                          const titleNode = document.querySelector("h1.p-novel__title, .p-novel__title");
+                          const authorNode = document.querySelector(".p-novel__author a, .p-novel__author");
+                          const title = titleNode ? (titleNode.innerText || titleNode.textContent || "").trim() : "";
+                          const author = authorNode
+                            ? (authorNode.innerText || authorNode.textContent || "").replace(/^作者：\\s*/, "").trim()
+                            : "";
+                          const slug = pathParts[0];
+                          const anchors = Array.from(document.querySelectorAll(
+                            ".p-eplist__sub a[href], .p-eplist__sub-title a[href], #novel_sublist a[href]"
+                          ));
+                          const seenUrls = new Set();
+                          const episodes = anchors.map((anchor, index) => {
+                            const episodeUrl = new URL(anchor.getAttribute("href"), location.href);
+                            const match = episodeUrl.pathname.match(new RegExp("/" + slug + "/(\\\\d+)/?$", "i"));
+                            if (!match || seenUrls.has(episodeUrl.href)) return null;
+                            seenUrls.add(episodeUrl.href);
+                            const number = parseInt(match[1], 10);
+                            const subtitle = (anchor.innerText || anchor.textContent || "").trim().replace(/\\s+/g, " ");
+                            return {
+                              number: Number.isFinite(number) ? number : index + 1,
+                              title: subtitle || ("第" + (index + 1) + "話"),
+                              url: episodeUrl.href
+                            };
+                          }).filter(Boolean);
+                          if (!title || episodes.length === 0) {
+                            return JSON.stringify(["", "", "小説家になろうの話一覧を取得できませんでした。ページ構成が変更された可能性があります。"]);
+                          }
+                          const metadata = {
+                            type: "narou_series",
+                            title: title,
+                            author: author,
+                            url: location.origin + "/" + slug + "/",
+                            episodes: episodes
+                          };
+                          return JSON.stringify(["", "", "小説家になろうの作品トップを認識しました。話一覧をシリーズとして登録します。", JSON.stringify(metadata)]);
+                        }
+
                         const titleNode = document.querySelector("h1.p-novel__title, .p-novel__title");
                         const authorNode = document.querySelector(".p-novel__author a, .p-novel__author");
                         const title = titleNode ? (titleNode.innerText || titleNode.textContent || "").trim() : "";
@@ -476,7 +516,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val extracted = JSONArray(encoded)
                         val pageText = extracted.optString(0).trim()
                         val readingText = extracted.optString(1).trim()
-                        if (pageText.isNotBlank()) {
+                        val metadataJson = extracted.optString(3)
+                        if (metadataJson.isNotBlank()) {
+                            val metadata = JSONObject(metadataJson)
+                            if (metadata.optString("type") == "narou_series") {
+                                val episodeArray = metadata.optJSONArray("episodes") ?: JSONArray()
+                                val importedEpisodes = (0 until episodeArray.length()).mapNotNull { index ->
+                                    val item = episodeArray.optJSONObject(index) ?: return@mapNotNull null
+                                    val episodeTitle = item.optString("title").trim()
+                                    val episodeUrl = item.optString("url").trim()
+                                    if (episodeTitle.isBlank() || episodeUrl.isBlank()) null
+                                    else NovelEpisodeImport(episodeTitle, episodeUrl)
+                                }
+                                val added = collectionStore().importNarouSeries(
+                                    metadata.optString("title"),
+                                    metadata.optString("author"),
+                                    metadata.optString("url"),
+                                    importedEpisodes
+                                )
+                                pendingEpisodeDownloadId = null
+                                statusText.text = when {
+                                    added < 0 -> "作品情報を取得しましたが、シリーズ登録に失敗しました。"
+                                    added == 0 -> "「${metadata.optString("title")}」は登録済みです。新しい話はありませんでした。"
+                                    else -> "「${metadata.optString("title")}」をシリーズ登録しました。全${importedEpisodes.size}話中、${added}話を追加しました。"
+                                }
+                            } else {
+                                statusText.text = extracted.optString(2)
+                            }
+                        } else if (pageText.isNotBlank()) {
                             novelInput.setText(pageText)
                             speechTextOverride = readingText.takeIf { it.isNotBlank() }
                             statusText.text = extracted.optString(2).ifBlank { "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。" }
@@ -802,14 +869,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
         }
+        val extractedLines = displayText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val extractedTitle = extractedLines.firstOrNull()
+            ?.takeIf { !it.startsWith("作者：") && it.length <= 160 }
+        val extractedAuthor = extractedLines.firstOrNull { it.startsWith("作者：") }
+            ?.removePrefix("作者：")?.trim().orEmpty()
         val titleInput = EditText(this).apply {
             hint = "作品名"
             setText(
-                urlInput.text.toString().substringAfterLast('/').substringBefore('?')
-                    .takeIf { it.isNotBlank() } ?: "無題の小説"
+                extractedTitle
+                    ?: urlInput.text.toString().substringAfterLast('/').substringBefore('?')
+                        .takeIf { it.isNotBlank() }
+                    ?: "無題の小説"
             )
         }
-        val authorInput = EditText(this).apply { hint = "作者名（任意）" }
+        val authorInput = EditText(this).apply {
+            hint = "作者名（任意）"
+            setText(extractedAuthor)
+        }
         panel.addView(titleInput)
         panel.addView(authorInput)
 
