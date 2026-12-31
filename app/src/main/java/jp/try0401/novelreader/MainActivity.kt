@@ -519,12 +519,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var activeUtteranceStartOffset = 0
     private var currentStoryId: String? = null
 
+    // 画面表示用の原文と、音声合成へ渡す文章を別々に扱う。
+    // ルビなどの読み上げ用変換を行っても、表示用の原文は保持する。
+    private fun currentTextDocument(): NovelTextDocument {
+        val displayedText = novelInput.text.toString()
+        val speechText = speechTextOverride ?: displayedText
+        return NovelTextDocument.from(displayedText, speechText)
+    }
+
     private fun startReading(resume: Boolean) {
         if (!ttsReady) {
             statusText.text = "音声合成の準備中です。少し待ってから再生してください。"
             return
         }
-        val originalText = (speechTextOverride ?: novelInput.text.toString()).trim()
+        val originalText = currentTextDocument().speechText.trim()
         val text = applyPronunciationDictionary(originalText)
         if (text.isBlank()) {
             statusText.text = "読み上げる本文がありません。"
@@ -668,7 +676,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSaveStoryDialog() {
-        val storyText = (speechTextOverride ?: novelInput.text.toString()).trim()
+        val storyText = currentTextDocument().speechText.trim()
         if (storyText.isBlank()) {
             statusText.text = "保存する本文がありません。"
             return
