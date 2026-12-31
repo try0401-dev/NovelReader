@@ -257,16 +257,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         const pathParts = location.pathname.split("/").filter(Boolean);
                         const isNarouTop = pathParts.length === 1 && /^n[a-z0-9]+$/i.test(pathParts[0]);
                         if (isNarouTop) {
-                          const titleNode = document.querySelector("h1.p-novel__title, .p-novel__title");
-                          const authorNode = document.querySelector(".p-novel__author a, .p-novel__author");
+                          const titleNode = document.querySelector("h1.p-novel__title, .p-novel__title, #novel_title, h1");
+                          const authorNode = document.querySelector(".p-novel__author a, .p-novel__author, #novel_writername, .novel_writername");
                           const title = titleNode ? (titleNode.innerText || titleNode.textContent || "").trim() : "";
                           const author = authorNode
                             ? (authorNode.innerText || authorNode.textContent || "").replace(/^作者：\s*/, "").trim()
                             : "";
                           const slug = pathParts[0];
-                          const anchors = Array.from(document.querySelectorAll(
-                            ".p-eplist__sub a[href], .p-eplist__sub-title a[href], #novel_sublist a[href]"
-                          ));
+                          const anchors = Array.from(document.querySelectorAll("a[href]"));
                           const seenUrls = new Set();
                           const episodes = anchors.map((anchor, index) => {
                             const episodeUrl = new URL(anchor.getAttribute("href"), location.href);
