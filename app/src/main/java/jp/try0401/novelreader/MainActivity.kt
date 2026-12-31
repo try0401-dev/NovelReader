@@ -608,6 +608,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var activeNovelUtteranceId: String? = null
     private var activeUtteranceStartOffset = 0
     private var currentStoryId: String? = null
+    private var currentEpisodeId: String? = null
 
     // 画面表示用の原文と、音声合成へ渡す文章を別々に扱う。
     // ルビなどの読み上げ用変換を行っても、表示用の原文は保持する。
@@ -1327,6 +1328,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val position = siblings.indexOfFirst { it.id == episode.id }
         val options = mutableListOf<String>()
         if (episode.downloadState != EpisodeDownloadState.DOWNLOADING) {
+            if (episode.downloadState == EpisodeDownloadState.DOWNLOADED) {
+                options.add("保存した本文を開く")
+            } else {
+                options.add("現在の本文をこのエピソードに保存")
+            }
             options.add("タイトル・URLを編集")
             if (position > 0) options.add("一つ上へ移動")
             if (position >= 0 && position < siblings.lastIndex) options.add("一つ下へ移動")
@@ -1338,6 +1344,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setMessage(message)
             .setItems(options.toTypedArray()) { _, which ->
                 when (options[which]) {
+                    "現在の本文をこのエピソードに保存" -> saveCurrentTextToEpisode(episode)
+                    "保存した本文を開く" -> openEpisodeContent(episode)
                     "タイトル・URLを編集" -> promptEditEpisode(episode)
                     "一つ上へ移動" -> {
                         statusText.text = if (collectionStore().moveEpisode(episode.id, -1)) {
@@ -1353,6 +1361,56 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             .show()
+    }
+
+    private fun episodeContentStore() = EpisodeContentStore(java.io.File(filesDir, "episodes"))
+
+    private fun saveCurrentTextToEpisode(episode: NovelEpisode) {
+        val document = currentTextDocument()
+        val displayText = document.displayText.trim()
+        val speechText = document.speechText.trim()
+        if (displayText.isBlank()) {
+            statusText.text = "保存する本文がありません。"
+            return
+        }
+        try {
+            val files = episodeContentStore().save(episode.id, displayText, speechText)
+            val updated = episode.copy(
+                downloadState = EpisodeDownloadState.DOWNLOADED,
+                fileName = files.displayFileName,
+                characterCount = displayText.length,
+                lastChunkIndex = 0,
+                lastChunkOffset = 0,
+                lastReadAt = 0L
+            )
+            if (!collectionStore().updateEpisode(updated)) {
+                episodeContentStore().delete(episode.id)
+                statusText.text = "本文情報を保存できませんでした。"
+                return
+            }
+            currentEpisodeId = episode.id
+            statusText.text = "「${episode.title}」の本文を保存しました。"
+        } catch (_: Exception) {
+            statusText.text = "エピソード本文を保存できませんでした。"
+        }
+    }
+
+    private fun openEpisodeContent(episode: NovelEpisode) {
+        try {
+            val content = episodeContentStore().load(episode.id)
+                ?: throw IllegalStateException("保存本文がありません")
+            stopReading()
+            novelInput.setText(content.displayText)
+            speechTextOverride = content.speechText.takeIf { it != content.displayText }
+            currentStoryId = null
+            currentEpisodeId = episode.id
+            urlInput.setText(episode.url)
+            prefs.edit().remove("current_story_id").apply()
+            statusText.text = "「${episode.title}」を開きました。再生ボタンで最初から、再開ボタンで保存位置から読めます。"
+            saveSettings()
+        } catch (_: Exception) {
+            statusText.text = "保存したエピソード本文を開けませんでした。"
+        }
     }
 
     private fun promptEditEpisode(episode: NovelEpisode) {
