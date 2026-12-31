@@ -57,6 +57,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var textSizeSp = 20f
     private var announceTimeOnPause = false
     private var speechTextOverride: String? = null
+    private var sourceRubyRules: List<PronunciationRule> = emptyList()
     private var utteranceCounter = 0
     private val speechHandler = Handler(Looper.getMainLooper())
     private val longPauseToken = "__NOVEL_READER_LONG_PAUSE__"
@@ -584,6 +585,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val extracted = JSONArray(encoded)
                         val pageText = extracted.optString(0).trim()
                         val readingText = extracted.optString(1).trim()
+                        val sourceRubyJson = extracted.optString(4)
                         val metadataJson = extracted.optString(3)
                         if (metadataJson.isNotBlank()) {
                             val metadata = JSONObject(metadataJson)
@@ -643,9 +645,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             }
                         } else if (pageText.isNotBlank()) {
                             if (batchDownloadActive && batchCurrentEpisodeId != null) {
-                                handleBatchEpisodePage(pageText, readingText)
+                                handleBatchEpisodePage(pageText, readingText, sourceRubyJson)
                             } else {
                                 novelInput.setText(pageText)
+                                sourceRubyRules = parseSourceRubyRules(sourceRubyJson)
                                 speechTextOverride = readingText.takeIf { it.isNotBlank() }
                                 statusText.text = extracted.optString(2).ifBlank { "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。" }
                                 saveSettings()
@@ -656,6 +659,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                     if (episode != null) saveCurrentTextToEpisode(episode)
                                     else statusText.text = "本文は取得しましたが、対象エピソードが見つかりません。"
                                 }
+                                applyRubyAnnotations()
                             }
                         } else {
                             pendingEpisodeDownloadId = null
@@ -1740,7 +1744,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         loadPage()
     }
 
-    private fun handleBatchEpisodePage(pageText: String, readingText: String) {
+    private fun handleBatchEpisodePage(pageText: String, readingText: String, sourceRubyJson: String) {
         val id = batchCurrentEpisodeId ?: return
         val episode = collectionStore().load().episodes.firstOrNull { it.id == id }
         if (episode == null) {
@@ -1786,6 +1790,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             novelInput.setText(displayText)
             speechTextOverride = speechText.takeIf { it != displayText }
             currentEpisodeId = episode.id
+            sourceRubyRules = parseSourceRubyRules(sourceRubyJson)
+            saveSourceRubyRulesForEpisode(episode.id)
             applyRubyAnnotations()
             saveSettings()
             finishBatchEpisode(true)
@@ -1900,6 +1906,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         try {
             val files = episodeContentStore().save(episode.id, displayText, speechText)
+            saveSourceRubyRulesForEpisode(episode.id)
             val updated = episode.copy(
                 downloadState = EpisodeDownloadState.DOWNLOADED,
                 fileName = files.fileName,
@@ -1945,6 +1952,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             speechTextOverride = normalizedSpeech.takeIf { it != displayBody }
             currentStoryId = null
             currentEpisodeId = episode.id
+            sourceRubyRules = loadSourceRubyRulesForEpisode(episode.id)
             applyRubyAnnotations()
             urlInput.setText(episode.url)
             prefs.edit().remove("current_story_id").apply()
@@ -2113,6 +2121,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             currentDictionaryWorkId()
         )
 
+    private fun parseSourceRubyRules(json: String): List<PronunciationRule> {
+        return try {
+            val array = JSONArray(json)
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val word = item.optString("word").trim()
+                val reading = item.optString("reading").trim()
+                if (word.isBlank() || reading.isBlank()) null
+                else PronunciationRule(word, reading)
+            }.distinctBy { it.word }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveSourceRubyRulesForEpisode(episodeId: String) {
+        prefs.edit().putString(
+            "source_ruby_episode_$episodeId",
+            PronunciationDictionary.encode(sourceRubyRules)
+        ).apply()
+    }
+
+    private fun loadSourceRubyRulesForEpisode(episodeId: String): List<PronunciationRule> =
+        PronunciationDictionary.decode(prefs.getString("source_ruby_episode_$episodeId", null))
+
     private fun applyRubyAnnotations() {
         if (!::novelInput.isInitialized) return
         val editable = novelInput.text as? Spannable ?: return
@@ -2123,6 +2156,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         val workId = currentDictionaryWorkId()
         val effective = LinkedHashMap<String, PronunciationRule>()
+        sourceRubyRules.forEach { effective[it.word] = it }
         val entries = loadPronunciationEntries()
         entries.filter { it.workId == null }.forEach { effective[it.word] = it }
         if (workId != null) {
