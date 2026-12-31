@@ -526,7 +526,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                     val episodeTitle = item.optString("title").trim()
                                     val episodeUrl = item.optString("url").trim()
                                     if (episodeTitle.isBlank() || episodeUrl.isBlank()) null
-                                    else NovelEpisodeImport(episodeTitle, episodeUrl)
+                                    else NovelEpisodeImport(item.optInt("number", index + 1), episodeTitle, episodeUrl)
                                 }
                                 val added = collectionStore().importNarouSeries(
                                     metadata.optString("title"),
