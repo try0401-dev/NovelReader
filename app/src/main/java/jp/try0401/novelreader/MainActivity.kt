@@ -735,8 +735,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         "",
                         JSON.stringify(extractRubyMappings(source)),
                         JSON.stringify({
-                          title: headingText.split("\\n").filter(Boolean)[0] || document.title || "",
-                          author: headingText.split("\\n").filter(Boolean)[1] || "",
+                          title: headingText.split("\n").filter(Boolean)[0] || document.title || "",
+                          author: headingText.split("\n").filter(Boolean)[1] || "",
                           url: location.href
                         })
                       ]);
