@@ -1533,6 +1533,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val item = records.optJSONObject(index) ?: return
         val title = item.optString("title", "無題の小説")
         val options = mutableListOf("作品名・作者名を変更", "本棚を変更")
+        options.add(if (item.optBoolean("isFavorite", false)) "お気に入りを解除" else "お気に入りに追加")
         if (currentStoryId == item.optString("id") && chunks.isNotEmpty()) {
             options.add("現在位置をしおりに保存")
         }
@@ -1547,6 +1548,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 when (options[choice]) {
                     "作品名・作者名を変更" -> renameSavedStory(index)
                     "本棚を変更" -> chooseShelfForStory(index)
+                    "お気に入りを追加" -> {
+                        item.put("isFavorite", true)
+                        prefs.edit().putString("saved_stories", records.toString()).apply()
+                        statusText.text = "お気に入りに追加しました。"
+                    }
+                    "お気に入りを解除" -> {
+                        item.put("isFavorite", false)
+                        prefs.edit().putString("saved_stories", records.toString()).apply()
+                        statusText.text = "お気に入りを解除しました。"
+                    }
                     "現在位置をしおりに保存" -> saveStoryBookmark(index)
                     "しおりから再開" -> resumeStoryBookmark(item)
                     "しおりを削除" -> {
@@ -2116,14 +2127,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showFavoriteWorksDialog() {
-        val favorites = collectionStore().load().works
+        data class FavoriteItem(
+            val label: String,
+            val workId: String? = null,
+            val savedStory: JSONObject? = null
+        )
+        val workFavorites = collectionStore().load().works
             .filter { it.isFavorite }
-            .sortedByDescending { it.createdAt }
-        val labels = favorites.map { "${it.title} — ${it.author}" }.toTypedArray()
+            .map { FavoriteItem("${it.title} — ${it.author}", workId = it.id) }
+        val records = loadStoryRecords()
+        val storyFavorites = (0 until records.length()).mapNotNull { index ->
+            val item = records.optJSONObject(index) ?: return@mapNotNull null
+            if (!item.optBoolean("isFavorite", false)) null
+            else FavoriteItem(
+                "${item.optString("title", "無題の小説")}（保存した小説）",
+                savedStory = JSONObject(item.toString())
+            )
+        }
+        val favorites = workFavorites + storyFavorites
+        val labels = favorites.map { it.label }.toTypedArray()
+        if (favorites.isEmpty()) {
+            statusText.text = "お気に入りに登録した作品はありません。"
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("お気に入り作品")
             .setItems(labels) { _, which ->
-                favorites.getOrNull(which)?.let { showWorkEpisodesDialog(it.id) }
+                favorites.getOrNull(which)?.let { item ->
+                    when {
+                        item.workId != null -> showWorkEpisodesDialog(item.workId)
+                        item.savedStory != null -> openSavedStory(item.savedStory)
+                    }
+                }
             }
             .setNegativeButton("閉じる", null)
             .show()
