@@ -16,6 +16,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.HorizontalScrollView
+import android.widget.ListView
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -1113,16 +1116,87 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun showBookshelfDialog() {
         val shelves = loadShelves()
-        val labels = Array(shelves.length() + 1) { i ->
-            if (i == 0) "すべての小説" else shelves.optJSONObject(i - 1)?.optString("name", "名称未設定") ?: "名称未設定"
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(4))
         }
-        AlertDialog.Builder(this).setTitle("本棚")
-            .setItems(labels) { _, which ->
-                if (which == 0) showLibrarySortDialog(null)
-                else showLibrarySortDialog(shelves.optJSONObject(which - 1)?.optString("id"))
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val tabScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabRow)
+        }
+        panel.addView(tabScroll, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+        val listView = ListView(this).apply {
+            this.adapter = adapter
+            dividerHeight = dp(1)
+        }
+        panel.addView(listView, LinearLayout.LayoutParams(-1, dp(380)))
+        listView.setOnItemClickListener { _, _, position, _ ->
+            if (position in actions.indices) actions[position]()
+        }
+
+        fun showTab(shelfId: String?) {
+            labels.clear()
+            actions.clear()
+            val records = loadStoryRecords()
+            val savedItems = (0 until records.length()).mapNotNull { records.optJSONObject(it) }
+                .filter { shelfId == null || it.optString("shelfId") == shelfId }
+                .sortedByDescending { it.optLong("savedAt", 0L) }
+            savedItems.forEach { item ->
+                val title = item.optString("title", "無題の小説")
+                val author = item.optString("author")
+                labels.add(if (author.isBlank()) title else "$title — $author")
+                val storyId = item.optString("id")
+                actions.add {
+                    val latest = loadStoryRecords()
+                    val target = (0 until latest.length()).mapNotNull { latest.optJSONObject(it) }
+                        .firstOrNull { it.optString("id") == storyId }
+                    if (target != null) openSavedStory(target)
+                }
             }
+
+            // 新しいシリーズ管理側の作品も「すべて」タブに表示する。
+            if (shelfId == null) {
+                val collection = collectionStore().load()
+                collection.works.sortedByDescending { it.createdAt }.forEach { work ->
+                    val episodeCount = collection.episodes.count { it.workId == work.id }
+                    val label = if (work.author.isBlank()) work.title else "${work.title} — ${work.author}"
+                    labels.add("$label（話数：$episodeCount）")
+                    actions.add { showWorkEpisodesDialog(work.id) }
+                }
+            }
+            if (labels.isEmpty()) labels.add(if (shelfId == null) "保存した小説はありません" else "この本棚に小説はありません")
+            adapter.notifyDataSetChanged()
+        }
+
+        fun addTab(label: String, shelfId: String?) {
+            tabRow.addView(Button(this).apply {
+                text = label
+                textSize = 12f
+                setOnClickListener { showTab(shelfId) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(4)
+            })
+        }
+        addTab("すべて", null)
+        for (index in 0 until shelves.length()) {
+            val shelf = shelves.optJSONObject(index) ?: continue
+            addTab(shelf.optString("name", "名称未設定"), shelf.optString("id"))
+        }
+        showTab(null)
+
+        AlertDialog.Builder(this)
+            .setTitle("本棚")
+            .setView(panel)
             .setNeutralButton("本棚を編集") { _, _ -> showShelfManagementDialog() }
-            .setNegativeButton("閉じる", null).show()
+            .setNegativeButton("閉じる", null)
+            .show()
     }
 
     private fun showShelfManagementDialog() {
