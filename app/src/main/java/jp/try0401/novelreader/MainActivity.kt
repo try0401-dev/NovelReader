@@ -60,6 +60,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var sourceRubyRules: List<PronunciationRule> = emptyList()
     private var utteranceCounter = 0
     private val speechHandler = Handler(Looper.getMainLooper())
+    private val sleepTimerHandler = Handler(Looper.getMainLooper())
+    private var sleepTimerRunnable: Runnable? = null
+    private var highlightEnabledForCurrentText = false
+    private var activeHighlightSpan: android.text.style.BackgroundColorSpan? = null
     private val longPauseToken = "__NOVEL_READER_LONG_PAUSE__"
     private val prefs by lazy { getSharedPreferences("novel_reader", MODE_PRIVATE) }
 
@@ -158,15 +162,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
 
         content.addView(sectionLabel("読み上げ"))
-        val playbackRow = LinearLayout(this).apply {
+        val playbackRowTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        playbackRow.addView(actionButton("再生") { startReading(false) }, weightedParams())
-        playbackRow.addView(actionButton("一時停止") { pauseReading() }, weightedParams())
-        playbackRow.addView(actionButton("再開") { startReading(true) }, weightedParams())
-        playbackRow.addView(actionButton("停止") { stopReading() }, weightedParams())
-        content.addView(playbackRow, marginParams(bottom = 8))
+        playbackRowTop.addView(actionButton("再生") { startReading(false) }, weightedParams())
+        playbackRowTop.addView(actionButton("一時停止") { pauseReading() }, weightedParams())
+        val playbackRowBottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        playbackRowBottom.addView(actionButton("再開") { startReading(true) }, weightedParams())
+        playbackRowBottom.addView(actionButton("停止") { stopReading() }, weightedParams())
+        content.addView(playbackRowTop, marginParams(bottom = 4))
+        content.addView(playbackRowBottom, marginParams(bottom = 8))
+
+        val navigationRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        navigationRow.addView(actionButton("巻き戻し") { skipReading(-1) }, weightedParams())
+        navigationRow.addView(actionButton("前の文") { moveSentence(-1) }, weightedParams())
+        navigationRow.addView(actionButton("次の文") { moveSentence(1) }, weightedParams())
+        navigationRow.addView(actionButton("早送り") { skipReading(1) }, weightedParams())
+        content.addView(navigationRow, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
+            text = "スリープタイマー"
+            setOnClickListener { showSleepTimerDialog() }
+        }, marginParams(bottom = 8))
 
         timeAnnouncementCheck = CheckBox(this).apply {
             text = "一時停止時に現在時刻を読み上げる"
@@ -771,6 +794,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     runOnUiThread {
                         if (utteranceId == activeNovelUtteranceId) {
                             chunkOffset = (activeUtteranceStartOffset + end).coerceIn(0, chunks.getOrNull(chunkIndex)?.length ?: 0)
+                            if (highlightEnabledForCurrentText) {
+                                updateReadingHighlight(activeUtteranceStartOffset + start, activeUtteranceStartOffset + end)
+                            }
                             saveCurrentStoryPosition()
                         }
                     }
@@ -834,6 +860,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val originalText = currentTextDocument().speechText.trim()
         val text = applyPronunciationDictionary(originalText)
+        highlightEnabledForCurrentText = text == currentTextDocument().displayText.trim()
         if (text.isBlank()) {
             statusText.text = "読み上げる本文がありません。"
             return
@@ -924,6 +951,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun stopReading() {
         saveCurrentEpisodePosition()
         speechHandler.removeCallbacksAndMessages(null)
+        cancelSleepTimer()
+        clearReadingHighlight()
         if (ttsReady) speechEngine.stop()
         paused = false
         chunks = emptyList()
@@ -931,6 +960,116 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         chunkOffset = 0
         activeNovelUtteranceId = null
         if (::statusText.isInitialized) statusText.text = "停止しました。"
+    }
+
+    private fun showSleepTimerDialog() {
+        val minutesInput = EditText(this).apply {
+            hint = "分数（1〜240、0で解除）"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this)
+            .setTitle("スリープタイマー")
+            .setMessage("指定した時間が経過すると読み上げを停止します。")
+            .setView(minutesInput)
+            .setNegativeButton("キャンセル", null)
+            .setNeutralButton("解除") { _, _ ->
+                cancelSleepTimer()
+                statusText.text = "スリープタイマーを解除しました。"
+            }
+            .setPositiveButton("開始") { _, _ ->
+                val minutes = minutesInput.text.toString().toIntOrNull()
+                if (minutes == null || minutes !in 1..240) {
+                    statusText.text = "1〜240分の範囲で指定してください。"
+                } else {
+                    cancelSleepTimer()
+                    val task = Runnable {
+                        stopReading()
+                        statusText.text = "スリープタイマーにより読み上げを停止しました。"
+                    }
+                    sleepTimerRunnable = task
+                    sleepTimerHandler.postDelayed(task, minutes * 60_000L)
+                    statusText.text = "スリープタイマーを${minutes}分に設定しました。"
+                }
+            }
+            .show()
+    }
+
+    private fun cancelSleepTimer() {
+        sleepTimerRunnable?.let { sleepTimerHandler.removeCallbacks(it) }
+        sleepTimerRunnable = null
+    }
+
+    private fun skipReading(direction: Int) {
+        if (chunks.isEmpty() || chunkIndex !in chunks.indices) {
+            statusText.text = "読み上げ中の本文がありません。"
+            return
+        }
+        val chunk = chunks[chunkIndex]
+        val current = chunkOffset.coerceIn(0, chunk.length)
+        val target = if (direction > 0) {
+            val minimum = (current + 160).coerceAtMost(chunk.length)
+            val boundary = chunk.indexOfAny(charArrayOf('。', '！', '？', '!', '?', '\n'), minimum)
+            if (boundary >= 0) boundary + 1 else minimum
+        } else {
+            val maximum = (current - 160).coerceAtLeast(0)
+            val boundary = chunk.lastIndexOfAny(charArrayOf('。', '！', '？', '!', '?', '\n'), maximum)
+            if (boundary >= 0) boundary + 1 else maximum
+        }
+        moveToSpeechPosition(chunkIndex, target)
+    }
+
+    private fun moveSentence(direction: Int) {
+        if (chunks.isEmpty()) {
+            statusText.text = "読み上げる本文がありません。"
+            return
+        }
+        if (chunkIndex !in chunks.indices) {
+            chunkIndex = if (direction > 0) 0 else chunks.lastIndex
+            chunkOffset = if (direction > 0) 0 else chunks[chunkIndex].length
+        }
+        val chunk = chunks[chunkIndex]
+        val boundaryChars = charArrayOf('。', '！', '？', '!', '?', '\n')
+        if (direction > 0) {
+            val boundary = chunk.indexOfAny(boundaryChars, chunkOffset.coerceAtLeast(0))
+            if (boundary >= 0) moveToSpeechPosition(chunkIndex, boundary + 1)
+            else if (chunkIndex < chunks.lastIndex) moveToSpeechPosition(chunkIndex + 1, 0)
+            else statusText.text = "本文の最後です。"
+        } else {
+            val before = (chunkOffset - 1).coerceAtLeast(0)
+            val boundary = chunk.lastIndexOfAny(boundaryChars, before)
+            if (boundary >= 0) moveToSpeechPosition(chunkIndex, boundary + 1)
+            else if (chunkIndex > 0) moveToSpeechPosition(chunkIndex - 1, chunks[chunkIndex - 1].length)
+            else moveToSpeechPosition(0, 0)
+        }
+    }
+
+    private fun moveToSpeechPosition(index: Int, offset: Int) {
+        speechEngine.stop()
+        chunkIndex = index.coerceIn(0, chunks.lastIndex)
+        chunkOffset = offset.coerceIn(0, chunks[chunkIndex].length)
+        paused = false
+        clearReadingHighlight()
+        saveCurrentStoryPosition()
+        saveCurrentEpisodePosition()
+        speakCurrentChunk()
+    }
+
+    private fun updateReadingHighlight(start: Int, end: Int) {
+        val editable = novelInput.text
+        clearReadingHighlight()
+        val safeStart = start.coerceIn(0, editable.length)
+        val safeEnd = end.coerceIn(safeStart, editable.length)
+        if (safeEnd <= safeStart) return
+        val span = android.text.style.BackgroundColorSpan(0xFFFFE082.toInt())
+        activeHighlightSpan = span
+        editable.setSpan(span, safeStart, safeEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        novelInput.post { novelInput.bringPointIntoView(safeStart) }
+    }
+
+    private fun clearReadingHighlight() {
+        val span = activeHighlightSpan ?: return
+        if (::novelInput.isInitialized) novelInput.text.removeSpan(span)
+        activeHighlightSpan = null
     }
 
     private fun splitText(text: String): List<String> {
@@ -2464,6 +2603,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         speechHandler.removeCallbacksAndMessages(null)
+        cancelSleepTimer()
+        clearReadingHighlight()
         if (::tts.isInitialized) {
             speechEngine.stop()
             speechEngine.shutdown()
