@@ -49,6 +49,15 @@ data class NovelEpisode(
 )
 
 /**
+ * Deletion is allowed only for episodes that have never entered a download attempt.
+ * This prevents accidentally orphaning downloaded or partially downloaded local files.
+ */
+object NovelEpisodeDeletionPolicy {
+    fun canDelete(episode: NovelEpisode): Boolean =
+        episode.downloadState == EpisodeDownloadState.NOT_DOWNLOADED
+}
+
+/**
  * Validates references and state before a collection is persisted.
  * Returns a human-readable error, or null when the collection is consistent.
  */
