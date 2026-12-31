@@ -25,7 +25,8 @@ data class NovelWork(
     val author: String = "",
     val sourceUrl: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val shelfId: String? = null
+    val shelfId: String? = null,
+    val isFavorite: Boolean = false
 )
 
 enum class EpisodeDownloadState {
@@ -48,7 +49,12 @@ data class NovelEpisode(
     val characterCount: Int = 0,
     val lastChunkIndex: Int = 0,
     val lastChunkOffset: Int = 0,
-    val lastReadAt: Long = 0L
+    val lastReadAt: Long = 0L,
+    val isRead: Boolean = false,
+    val archivedAt: Long? = null,
+    val bookmarkChunkIndex: Int? = null,
+    val bookmarkChunkOffset: Int? = null,
+    val bookmarkLabel: String? = null
 )
 
 /**
@@ -98,6 +104,14 @@ object NovelCollectionValidator {
             if (episode.characterCount < 0) return "Episode character count must not be negative."
             if (episode.lastChunkIndex < 0 || episode.lastChunkOffset < 0) {
                 return "Reading position must not be negative."
+            }
+            if ((episode.bookmarkChunkIndex != null && episode.bookmarkChunkIndex < 0) ||
+                (episode.bookmarkChunkOffset != null && episode.bookmarkChunkOffset < 0)
+            ) {
+                return "Bookmark position must not be negative."
+            }
+            if (episode.archivedAt != null && !episode.isRead) {
+                return "Only read episodes can be archived."
             }
             val orderKey = "${episode.workId}:${episode.orderIndex}"
             if (!episodeOrderKeys.add(orderKey)) {
