@@ -1188,10 +1188,75 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             append(episode.characterCount)
             append(" 文字")
         }
+        val options = if (episode.downloadState == EpisodeDownloadState.DOWNLOADING) {
+            arrayOf("閉じる")
+        } else {
+            arrayOf("タイトル・URLを編集", "削除", "閉じる")
+        }
         AlertDialog.Builder(this)
             .setTitle(episode.title)
             .setMessage(message)
-            .setPositiveButton("閉じる", null)
+            .setItems(options) { _, which ->
+                when (options[which]) {
+                    "タイトル・URLを編集" -> promptEditEpisode(episode)
+                    "削除" -> confirmDeleteEpisode(episode)
+                }
+            }
+            .show()
+    }
+
+    private fun promptEditEpisode(episode: NovelEpisode) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val title = EditText(this).apply {
+            hint = "エピソード名（必須）"
+            setText(episode.title)
+        }
+        val url = EditText(this).apply {
+            hint = "エピソードのURL"
+            setText(episode.url)
+            maxLines = 3
+        }
+        panel.addView(title)
+        panel.addView(url)
+        AlertDialog.Builder(this)
+            .setTitle("エピソードを編集")
+            .setView(panel)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("保存") { _, _ ->
+                val updated = episode.copy(
+                    title = title.text.toString().trim(),
+                    url = url.text.toString().trim()
+                )
+                val saved = collectionStore().updateEpisode(updated)
+                statusText.text = when {
+                    updated.title.isBlank() -> "エピソード名を入力してください。"
+                    saved -> "エピソード情報を更新しました。"
+                    else -> "エピソード情報を保存できませんでした。"
+                }
+            }
+            .show()
+    }
+
+    private fun confirmDeleteEpisode(episode: NovelEpisode) {
+        if (episode.downloadState != EpisodeDownloadState.NOT_DOWNLOADED) {
+            statusText.text = "保存済み・処理中・失敗状態のエピソードは、安全のため削除できません。"
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("エピソードを削除しますか？")
+            .setMessage("「${episode.title}」の登録情報を削除します。この操作は取り消せません。")
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("削除") { _, _ ->
+                val deleted = collectionStore().deleteEpisode(episode.id)
+                statusText.text = if (deleted) {
+                    "エピソードを削除しました。"
+                } else {
+                    "エピソードを削除できませんでした。"
+                }
+            }
             .show()
     }
 
