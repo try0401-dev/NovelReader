@@ -82,6 +82,20 @@ class NovelCollectionValidatorTest {
     }
 
     @Test
+    fun deletionPolicyAllowsOnlyNeverDownloadedEpisodes() {
+        assertEquals(true, NovelEpisodeDeletionPolicy.canDelete(episode))
+        assertEquals(false, NovelEpisodeDeletionPolicy.canDelete(
+            episode.copy(downloadState = EpisodeDownloadState.DOWNLOADED, fileName = "saved.txt")
+        ))
+        assertEquals(false, NovelEpisodeDeletionPolicy.canDelete(
+            episode.copy(downloadState = EpisodeDownloadState.DOWNLOADING)
+        ))
+        assertEquals(false, NovelEpisodeDeletionPolicy.canDelete(
+            episode.copy(downloadState = EpisodeDownloadState.FAILED)
+        ))
+    }
+
+    @Test
     fun rejectsBlankEpisodeTitle() {
         val invalid = episode.copy(title = "  ")
         assertNotNull(NovelCollectionValidator.validate(
