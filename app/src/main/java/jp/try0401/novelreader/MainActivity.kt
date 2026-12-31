@@ -258,7 +258,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           const authorNode = document.querySelector(".p-novel__author a, .p-novel__author");
                           const title = titleNode ? (titleNode.innerText || titleNode.textContent || "").trim() : "";
                           const author = authorNode
-                            ? (authorNode.innerText || authorNode.textContent || "").replace(/^作者：\\s*/, "").trim()
+                            ? (authorNode.innerText || authorNode.textContent || "").replace(/^作者：\s*/, "").trim()
                             : "";
                           const slug = pathParts[0];
                           const anchors = Array.from(document.querySelectorAll(
@@ -267,11 +267,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           const seenUrls = new Set();
                           const episodes = anchors.map((anchor, index) => {
                             const episodeUrl = new URL(anchor.getAttribute("href"), location.href);
-                            const match = episodeUrl.pathname.match(new RegExp("/" + slug + "/(\\\\d+)/?$", "i"));
+                            const match = episodeUrl.pathname.match(new RegExp("/" + slug + "/(\\d+)/?$", "i"));
                             if (!match || seenUrls.has(episodeUrl.href)) return null;
                             seenUrls.add(episodeUrl.href);
                             const number = parseInt(match[1], 10);
-                            const subtitle = (anchor.innerText || anchor.textContent || "").trim().replace(/\\s+/g, " ");
+                            const subtitle = (anchor.innerText || anchor.textContent || "").trim().replace(/\s+/g, " ");
                             return {
                               number: Number.isFinite(number) ? number : index + 1,
                               title: subtitle || ("第" + (index + 1) + "話"),
