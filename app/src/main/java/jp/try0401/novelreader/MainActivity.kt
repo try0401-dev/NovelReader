@@ -1972,17 +1972,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .show()
     }
 
-    private fun loadPronunciationEntries(): JSONArray {
-        return try { JSONArray(prefs.getString("pronunciation_dictionary", "[]")) } catch (_: Exception) { JSONArray() }
+    private fun loadPronunciationEntries(): List<PronunciationRule> =
+        PronunciationDictionary.decode(prefs.getString("pronunciation_dictionary", "[]"))
+
+    private fun currentDictionaryWorkId(): String? {
+        val episodeId = currentEpisodeId ?: return null
+        return collectionStore().load().episodes.firstOrNull { it.id == episodeId }?.workId
     }
 
     private fun showDictionaryDialog() {
         val entries = loadPronunciationEntries()
-        val labels = Array(entries.length()) { i ->
-            val e = entries.optJSONObject(i) ?: JSONObject()
-            e.optString("word") + " → " + e.optString("reading")
+        val labels = entries.map { entry ->
+            val scope = if (entry.workId == null) "共通" else "作品別"
+            "${entry.word} → ${entry.reading}（${scope}）"
+        }.toTypedArray()
+        val currentWork = currentDictionaryWorkId()?.let { id ->
+            collectionStore().load().works.firstOrNull { it.id == id }
         }
-        AlertDialog.Builder(this).setTitle("読み辞書")
+        val title = currentWork?.let { "読み辞書：${it.title}" } ?: "読み辞書：共通"
+        AlertDialog.Builder(this).setTitle(title)
             .setItems(labels) { _, which -> showDictionaryEntryOptions(which) }
             .setPositiveButton("単語を登録") { _, _ -> promptDictionaryEntry(null) }
             .setNegativeButton("閉じる", null).show()
@@ -1990,13 +1998,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun showDictionaryEntryOptions(index: Int) {
         val entries = loadPronunciationEntries()
-        val entry = entries.optJSONObject(index) ?: return
-        AlertDialog.Builder(this).setTitle(entry.optString("word"))
+        val entry = entries.getOrNull(index) ?: return
+        AlertDialog.Builder(this).setTitle(entry.word)
             .setItems(arrayOf("読みを編集", "登録を削除")) { _, choice ->
                 if (choice == 0) promptDictionaryEntry(index) else {
-                    val updated = JSONArray()
-                    for (i in 0 until entries.length()) if (i != index) entries.optJSONObject(i)?.let { updated.put(it) }
-                    prefs.edit().putString("pronunciation_dictionary", updated.toString()).apply()
+                    val updated = entries.filterIndexed { i, _ -> i != index }
+                    prefs.edit().putString("pronunciation_dictionary", PronunciationDictionary.encode(updated)).apply()
                     statusText.text = "読み辞書の登録を削除しました。"
                 }
             }.setNegativeButton("戻る") { _, _ -> showDictionaryDialog() }.show()
@@ -2004,39 +2011,67 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun promptDictionaryEntry(index: Int?) {
         val entries = loadPronunciationEntries()
-        val old = if (index != null) entries.optJSONObject(index) else null
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val word = EditText(this).apply { hint = "本文中の単語・表記"; old?.let { setText(it.optString("word")) } }
-        val reading = EditText(this).apply { hint = "読み仮名（ひらがな推奨）"; old?.let { setText(it.optString("reading")) } }
-        panel.addView(word); panel.addView(reading)
+        val old = index?.let { entries.getOrNull(it) }
+        val currentWorkId = currentDictionaryWorkId()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val word = EditText(this).apply {
+            hint = "本文中の単語・表記"
+            old?.let { setText(it.word) }
+        }
+        val reading = EditText(this).apply {
+            hint = "読み仮名（ひらがな推奨）"
+            old?.let { setText(it.reading) }
+        }
+        val workOnly = CheckBox(this).apply {
+            text = "この作品専用の辞書に登録"
+            // 新規登録ではOFFが初期値。既存の作品別登録を編集する場合は現在値を保持。
+            isChecked = old?.workId != null
+        }
+        val scopeHint = TextView(this).apply {
+            text = if (currentWorkId != null) {
+                "チェックを入れると、現在開いている作品だけに適用されます。"
+            } else {
+                "チェックを入れる場合は、対象作品のエピソードを開いてから登録してください。"
+            }
+            textSize = 12f
+        }
+        panel.addView(word)
+        panel.addView(reading)
+        panel.addView(workOnly)
+        panel.addView(scopeHint)
         AlertDialog.Builder(this).setTitle(if (index == null) "読みを登録" else "読みを編集")
             .setView(panel).setNegativeButton("キャンセル", null)
             .setPositiveButton("保存") { _, _ ->
                 val w = word.text.toString().trim()
                 val r = reading.text.toString().trim()
-                if (w.isBlank() || r.isBlank()) statusText.text = "単語と読みの両方を入力してください。"
-                else {
-                    val updated = JSONArray()
-                    for (i in 0 until entries.length()) if (i != index) entries.optJSONObject(i)?.let { updated.put(it) }
-                    updated.put(JSONObject().apply { put("word", w); put("reading", r) })
-                    prefs.edit().putString("pronunciation_dictionary", updated.toString()).apply()
-                    statusText.text = "「" + w + "」の読みを登録しました。"
+                val targetWorkId = if (workOnly.isChecked) currentWorkId ?: old?.workId else null
+                if (w.isBlank() || r.isBlank()) {
+                    statusText.text = "単語と読みの両方を入力してください。"
+                } else if (workOnly.isChecked && targetWorkId == null) {
+                    statusText.text = "作品別辞書に登録するには、対象作品のエピソードを開いてください。"
+                } else {
+                    val updated = entries.toMutableList()
+                    if (index != null && index in updated.indices) updated.removeAt(index)
+                    updated.add(PronunciationRule(w, r, targetWorkId))
+                    prefs.edit().putString("pronunciation_dictionary", PronunciationDictionary.encode(updated)).apply()
+                    statusText.text = if (targetWorkId == null) {
+                        "「${w}」を共通辞書に登録しました。"
+                    } else {
+                        "「${w}」をこの作品専用の辞書に登録しました。"
+                    }
                 }
             }.show()
     }
 
-    private fun applyPronunciationDictionary(source: String): String {
-        val entries = loadPronunciationEntries()
-        val rules = (0 until entries.length()).mapNotNull { entries.optJSONObject(it) }
-            .map { it.optString("word") to it.optString("reading") }
-            .filter { it.first.isNotBlank() && it.second.isNotBlank() }
-            .sortedByDescending { it.first.length }
-        var result = source
-        for ((word, reading) in rules) {
-            result = Regex(Regex.escape(word)).replace(result) { reading }
-        }
-        return result
-    }
+    private fun applyPronunciationDictionary(source: String): String =
+        PronunciationDictionary.apply(
+            source,
+            loadPronunciationEntries(),
+            currentDictionaryWorkId()
+        )
 
     private fun findCurrentStoryRecord(): JSONObject? {
         val storyId = currentStoryId ?: return null
