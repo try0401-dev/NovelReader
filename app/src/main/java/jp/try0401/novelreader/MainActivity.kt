@@ -27,6 +27,10 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.text.TextWatcher
 import android.text.Editable
+import android.text.Spannable
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
+import android.text.TextPaint
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -122,6 +126,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             // 外側の画面スクロールとの操作競合を防ぐ。
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            movementMethod = LinkMovementMethod.getInstance()
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN,
@@ -1359,6 +1364,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             urlInput.setText(item.optString("sourceUrl"))
             currentStoryId = item.optString("id").takeIf { it.isNotBlank() }
             currentEpisodeId = null
+            applyRubyAnnotations()
             prefs.edit().putString("current_story_id", currentStoryId)
                 .remove("current_episode_id").apply()
             statusText.text = "「${item.optString("title")}」を開きました。再開ボタンで前回の続きから読めます。"
@@ -1750,6 +1756,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             novelInput.setText(displayText)
             speechTextOverride = speechText.takeIf { it != displayText }
             currentEpisodeId = episode.id
+            applyRubyAnnotations()
             saveSettings()
             finishBatchEpisode(true)
         } catch (_: Exception) {
@@ -1908,6 +1915,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             speechTextOverride = normalizedSpeech.takeIf { it != displayBody }
             currentStoryId = null
             currentEpisodeId = episode.id
+            applyRubyAnnotations()
             urlInput.setText(episode.url)
             prefs.edit().remove("current_story_id").apply()
             statusText.text = "「${episode.title}」を開きました。再生ボタンで最初から、再開ボタンで保存位置から読めます。"
@@ -2073,6 +2081,62 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             currentDictionaryWorkId()
         )
 
+    private fun applyRubyAnnotations() {
+        if (!::novelInput.isInitialized) return
+        val editable = novelInput.text as? Spannable ?: return
+        val existing = editable.getSpans(0, editable.length, RubyTextSpan::class.java)
+        existing.forEach { editable.removeSpan(it) }
+        val clickable = editable.getSpans(0, editable.length, ClickableSpan::class.java)
+        clickable.forEach { editable.removeSpan(it) }
+
+        val workId = currentDictionaryWorkId()
+        val effective = LinkedHashMap<String, PronunciationRule>()
+        val entries = loadPronunciationEntries()
+        entries.filter { it.workId == null }.forEach { effective[it.word] = it }
+        if (workId != null) {
+            entries.filter { it.workId == workId }.forEach { effective[it.word] = it }
+        }
+        val text = editable.toString()
+        val occupied = BooleanArray(text.length)
+        val rules = effective.values.sortedWith(
+            compareByDescending<PronunciationRule> { it.word.length }.thenBy { it.word }
+        )
+        for (rule in rules) {
+            if (rule.word.isBlank() || rule.reading.isBlank()) continue
+            val pattern = Regex(Regex.escape(rule.word))
+            for (match in pattern.findAll(text)) {
+                val start = match.range.first
+                val endExclusive = match.range.last + 1
+                if ((start until endExclusive).any { occupied[it] }) continue
+                (start until endExclusive).forEach { occupied[it] = true }
+                editable.setSpan(
+                    RubyTextSpan(rule.reading),
+                    start,
+                    endExclusive,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                editable.setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) {
+                            val latest = loadPronunciationEntries()
+                            val index = latest.indexOfFirst {
+                                it.word == rule.word && it.workId == rule.workId
+                            }
+                            promptDictionaryEntry(index.takeIf { it >= 0 })
+                        }
+
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.isUnderlineText = false
+                        }
+                    },
+                    start,
+                    endExclusive,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+    }
+
     private fun findCurrentStoryRecord(): JSONObject? {
         val storyId = currentStoryId ?: return null
         val records = loadStoryRecords()
@@ -2119,6 +2183,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         speechTextOverride = prefs.getString("speech_text_override", null)
         currentStoryId = restoredStoryId
         currentEpisodeId = restoredEpisodeId
+        applyRubyAnnotations()
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
         announceTimeOnPause = prefs.getBoolean("announce_time_on_pause", false)
