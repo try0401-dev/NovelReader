@@ -28,6 +28,13 @@ android {
         versionName = "1.0"
     }
 
+    // Kuromoji の複数 JAR に同梱されている重複メタデータを除外する。
+    packaging {
+        resources {
+            excludes += "META-INF/CONTRIBUTORS.md"
+        }
+    }
+
     signingConfigs {
         if (hasStableSigning) {
             create("stable") {
