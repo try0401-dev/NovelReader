@@ -1479,17 +1479,68 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val records = loadStoryRecords()
         val item = records.optJSONObject(index) ?: return
         val title = item.optString("title", "無題の小説")
+        val options = mutableListOf("作品名・作者名を変更", "本棚を変更")
+        if (currentStoryId == item.optString("id") && chunks.isNotEmpty()) {
+            options.add("現在位置をしおりに保存")
+        }
+        if (item.has("bookmarkChunkIndex")) {
+            options.add("しおりから再開")
+            options.add("しおりを削除")
+        }
+        options.add("この小説を削除")
         AlertDialog.Builder(this)
             .setTitle(title)
-            .setItems(arrayOf("作品名・作者名を変更", "本棚を変更", "この小説を削除")) { _, choice ->
-                when (choice) {
-                    0 -> renameSavedStory(index)
-                    1 -> chooseShelfForStory(index)
-                    2 -> confirmDeleteSavedStory(index)
+            .setItems(options.toTypedArray()) { _, choice ->
+                when (options[choice]) {
+                    "作品名・作者名を変更" -> renameSavedStory(index)
+                    "本棚を変更" -> chooseShelfForStory(index)
+                    "現在位置をしおりに保存" -> saveStoryBookmark(index)
+                    "しおりから再開" -> resumeStoryBookmark(item)
+                    "しおりを削除" -> {
+                        item.remove("bookmarkChunkIndex")
+                        item.remove("bookmarkChunkOffset")
+                        item.remove("bookmarkLabel")
+                        prefs.edit().putString("saved_stories", records.toString()).apply()
+                        statusText.text = "しおりを削除しました。"
+                    }
+                    "この小説を削除" -> confirmDeleteSavedStory(index)
                 }
             }
             .setNegativeButton("戻る") { _, _ -> showManageSavedStoriesDialog() }
             .show()
+    }
+
+    private fun saveStoryBookmark(index: Int) {
+        val records = loadStoryRecords()
+        val item = records.optJSONObject(index) ?: return
+        if (currentStoryId != item.optString("id")) {
+            statusText.text = "しおりを保存する小説を開いてください。"
+            return
+        }
+        item.put("bookmarkChunkIndex", chunkIndex)
+        item.put("bookmarkChunkOffset", chunkOffset)
+        item.put("bookmarkLabel", "しおり")
+        prefs.edit().putString("saved_stories", records.toString()).apply()
+        statusText.text = "しおりを保存しました。"
+    }
+
+    private fun resumeStoryBookmark(item: JSONObject) {
+        val bookmarkIndex = item.optInt("bookmarkChunkIndex", -1)
+        if (bookmarkIndex < 0) return
+        openSavedStory(item)
+        val text = applyPronunciationDictionary(currentTextDocument().speechText.trim())
+        chunks = splitText(text)
+        chunkIndex = bookmarkIndex.coerceIn(0, chunks.size)
+        chunkOffset = if (chunkIndex < chunks.size) {
+            item.optInt("bookmarkChunkOffset", 0).coerceIn(0, chunks[chunkIndex].length)
+        } else 0
+        paused = false
+        if (ttsReady) {
+            speechEngine.setSpeechRate(speed)
+            speakCurrentChunk()
+        } else {
+            statusText.text = "音声合成の準備中です。"
+        }
     }
 
     private fun renameSavedStory(index: Int) {
