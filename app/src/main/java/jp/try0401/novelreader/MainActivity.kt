@@ -111,7 +111,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             Intent.ACTION_VIEW -> incoming.dataString.orEmpty()
             else -> return
         }
-        val urlPattern = Regex("""https?://[^\\s<>"']+""", RegexOption.IGNORE_CASE)
+        val urlPattern = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
         val sharedUrl = urlPattern.find(sharedText)?.value
             ?.trimEnd('.', ',', ';', ')', ']', '}', '、', '。')
             ?: return
