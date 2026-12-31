@@ -279,7 +279,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val quickAccessRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         quickAccessRow.addView(actionButton("お気に入り作品") { showFavoriteWorksDialog() }, weightedParams())
         quickAccessRow.addView(actionButton("閲覧履歴") { showReadingHistoryDialog() }, weightedParams())
-        content.addView(quickAccessRow, marginParams(bottom = 8))
+        content.addView(quickAccessRow, marginParams(bottom = 4))
+        content.addView(Button(this).apply {
+            text = "アーカイブ"
+            setOnClickListener { showAllArchivedEpisodesDialog() }
+        }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
             text = "目次（現在の作品）"
             setOnClickListener { showCurrentWorkContents() }
@@ -2178,6 +2182,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 archived.getOrNull(which)?.let { showEpisodeDetailsDialog(it) }
             }
             .setNegativeButton("戻る") { _, _ -> showWorkEpisodesDialog(workId) }
+            .show()
+    }
+
+    private fun showAllArchivedEpisodesDialog() {
+        val collection = collectionStore().load()
+        val workById = collection.works.associateBy { it.id }
+        val archived = collection.episodes
+            .filter { it.archivedAt != null }
+            .sortedByDescending { it.archivedAt ?: 0L }
+        if (archived.isEmpty()) {
+            statusText.text = "アーカイブされたエピソードはありません。"
+            return
+        }
+        val labels = archived.map { episode ->
+            "${workById[episode.workId]?.title ?: "作品不明"} / ${episode.title}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("アーカイブ")
+            .setItems(labels) { _, which ->
+                archived.getOrNull(which)?.let { showEpisodeDetailsDialog(it) }
+            }
+            .setNegativeButton("閉じる", null)
             .show()
     }
 
