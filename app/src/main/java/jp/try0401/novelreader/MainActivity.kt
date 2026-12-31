@@ -88,6 +88,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         speechEngine = AndroidTextToSpeechEngine(tts)
         buildScreen()
         restoreSettings()
+        updateLayoutDirectionButton()
+        updatePlaybackButtons()
         setupWebView()
     }
 
@@ -1201,6 +1203,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 readerMarginDp = marginSeek.progress + 4
                 applyReaderDisplaySettings()
                 applyRubyAnnotations()
+                updateLayoutDirectionButton()
                 saveSettings()
                 statusText.text = "読書表示設定を保存しました。"
             }
@@ -1284,7 +1287,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                        writing-mode: $writingMode; text-orientation: mixed; white-space: pre-wrap; }
                 ruby { ruby-position: over; }
                 rt { font-size: 0.5em; }
-                </style></head><body>$displayHtml</body></html>
+                body, body * { -webkit-user-select: text; user-select: text; }
+                </style></head><body>$displayHtml
+                <script>
+                (function() {
+                  var lastTap = 0;
+                  document.addEventListener('touchend', function(event) {
+                    if (!event.changedTouches || event.changedTouches.length !== 1) return;
+                    var now = Date.now();
+                    if (now - lastTap < 350) {
+                      var touch = event.changedTouches[0];
+                      var range = document.caretRangeFromPoint(touch.clientX, touch.clientY);
+                      if (range) {
+                        var selection = window.getSelection();
+                        selection.removeAllRanges();
+                        selection.addRange(range);
+                        if (selection.modify) {
+                          selection.modify('move', 'backward', 'word');
+                          selection.modify('extend', 'forward', 'word');
+                        }
+                      }
+                      lastTap = 0;
+                    } else {
+                      lastTap = now;
+                    }
+                  }, { passive: true });
+                  document.addEventListener('contextmenu', function(event) {
+                    event.preventDefault();
+                  });
+                })();
+                </script></body></html>
             """.trimIndent()
             readerWebView.loadDataWithBaseURL("https://novelreader.local/", html, "text/html", "UTF-8", null)
         } else {
