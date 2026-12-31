@@ -158,6 +158,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             // 外側の画面スクロールとの操作競合を防ぐ。
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            isLongClickable = false
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN,
