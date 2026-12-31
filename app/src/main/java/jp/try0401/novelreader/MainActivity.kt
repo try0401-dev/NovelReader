@@ -157,7 +157,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
         readerWebView = WebView(this).apply {
             visibility = View.GONE
-            settings.javaScriptEnabled = false
+            settings.javaScriptEnabled = true
             setBackgroundColor(0xFFFFFFFF.toInt())
         }
         content.addView(readerWebView, LinearLayout.LayoutParams(-1, dp(300)).apply {
@@ -833,7 +833,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (utteranceId == activeNovelUtteranceId) {
                             chunkOffset = (activeUtteranceStartOffset + end).coerceIn(0, chunks.getOrNull(chunkIndex)?.length ?: 0)
                             if (highlightEnabledForCurrentText) {
-                                updateReadingHighlight(activeUtteranceStartOffset + start, activeUtteranceStartOffset + end)
+                                val highlightStart = activeUtteranceStartOffset + start
+                                val highlightEnd = activeUtteranceStartOffset + end
+                                if (verticalWritingEnabled && readerWebView.visibility == View.VISIBLE) {
+                                    updateVerticalReadingHighlight(highlightStart, highlightEnd)
+                                } else {
+                                    updateReadingHighlight(highlightStart, highlightEnd)
+                                }
                             }
                             saveCurrentStoryPosition()
                         }
@@ -1302,10 +1308,56 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         novelInput.post { novelInput.bringPointIntoView(safeStart) }
     }
 
+    private fun updateVerticalReadingHighlight(start: Int, end: Int) {
+        if (!::readerWebView.isInitialized) return
+        val script = """
+            (function() {
+              const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+                acceptNode: function(node) {
+                  return node.parentElement && node.parentElement.closest("rt")
+                    ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+                }
+              });
+              let remainingStart = $start;
+              let remainingEnd = $end;
+              let startNode = null, endNode = null, startOffset = 0, endOffset = 0;
+              while (walker.nextNode()) {
+                const node = walker.currentNode;
+                const length = node.nodeValue.length;
+                if (!startNode && remainingStart <= length) {
+                  startNode = node;
+                  startOffset = remainingStart;
+                }
+                if (!endNode && remainingEnd <= length) {
+                  endNode = node;
+                  endOffset = remainingEnd;
+                  break;
+                }
+                if (!startNode) remainingStart -= length;
+                remainingEnd -= length;
+              }
+              if (!startNode || !endNode) return;
+              const range = document.createRange();
+              range.setStart(startNode, Math.min(startOffset, startNode.length));
+              range.setEnd(endNode, Math.min(endOffset, endNode.length));
+              const selection = window.getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+              const rect = range.getBoundingClientRect();
+              window.scrollBy({ left: rect.left - window.innerWidth / 2, top: rect.top - window.innerHeight / 3, behavior: "instant" });
+            })();
+        """.trimIndent()
+        readerWebView.evaluateJavascript(script, null)
+    }
+
     private fun clearReadingHighlight() {
-        val span = activeHighlightSpan ?: return
-        if (::novelInput.isInitialized) novelInput.text.removeSpan(span)
+        activeHighlightSpan?.let { span ->
+            if (::novelInput.isInitialized) novelInput.text.removeSpan(span)
+        }
         activeHighlightSpan = null
+        if (::readerWebView.isInitialized && verticalWritingEnabled) {
+            readerWebView.evaluateJavascript("window.getSelection().removeAllRanges();", null)
+        }
     }
 
     private fun splitText(text: String): List<String> {
