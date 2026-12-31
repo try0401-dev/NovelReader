@@ -173,7 +173,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 prefs.edit().remove("current_story_id").remove("current_episode_id").apply()
             }
             override fun afterTextChanged(s: Editable?) {
-                novelInput.post { applyRubyAnnotations() }
+                novelInput.post {
+                    applyRubyAnnotations()
+                    if (verticalWritingEnabled) applyReaderDisplaySettings()
+                }
             }
         })
 
@@ -246,6 +249,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     textSizeSp = (12 + progress).toFloat()
                     novelInput.textSize = textSizeSp
                     sizeLabel.text = "本文の文字サイズ：${textSizeSp.toInt()}"
+                    if (verticalWritingEnabled) applyReaderDisplaySettings()
                     saveSettings()
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -2846,6 +2850,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             speechEngine.shutdown()
         }
         if (::hiddenWebView.isInitialized) hiddenWebView.destroy()
+        if (::readerWebView.isInitialized) readerWebView.destroy()
         super.onDestroy()
     }
 }
