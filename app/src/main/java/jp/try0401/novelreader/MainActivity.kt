@@ -691,7 +691,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           speechParts.join("\n\n"),
                           "汎用抽出：本文らしい領域を判定して抽出しました。サイトによっては本文の一部が欠けたり、余分な文章が含まれる場合があります。",
                           "",
-                          JSON.stringify(extractRubyMappings(scoredCandidates[0].node))
+                          JSON.stringify(extractRubyMappings(scoredCandidates[0].node)),
+                          JSON.stringify({ title: genericTitle, author: genericAuthor, url: location.href })
                         ]);
                       }
 
@@ -732,7 +733,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         speechText,
                         isAozora ? "青空文庫：原文とルビ読みを分離し、書誌情報を除外しました。" : "ページ本文を読み込みました。",
                         "",
-                        JSON.stringify(extractRubyMappings(source))
+                        JSON.stringify(extractRubyMappings(source)),
+                        JSON.stringify({
+                          title: headingText.split("\\n").filter(Boolean)[0] || document.title || "",
+                          author: headingText.split("\\n").filter(Boolean)[1] || "",
+                          url: location.href
+                        })
                       ]);
                     })();
                 """.trimIndent()
@@ -744,6 +750,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val readingText = extracted.optString(1).trim()
                         val sourceRubyJson = extracted.optString(4)
                         val metadataJson = extracted.optString(3)
+                        val pageMetadataJson = extracted.optString(5).ifBlank { metadataJson }
+                        if (pageMetadataJson.isNotBlank()) {
+                            try {
+                                val pageMetadata = JSONObject(pageMetadataJson)
+                                pendingImportTitle = pageMetadata.optString("title").trim()
+                                pendingImportAuthor = pageMetadata.optString("author").trim()
+                                pendingImportUrl = pageMetadata.optString("url").trim().ifBlank { url }
+                            } catch (_: Exception) {
+                                // Metadata is optional; body extraction must still succeed.
+                            }
+                        }
                         if (metadataJson.isNotBlank()) {
                             val metadata = JSONObject(metadataJson)
                             if (metadata.optString("type") == "narou_series") {
@@ -886,6 +903,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (episodeId == null) {
             pendingNarouSeriesMetadata = null
             pendingNarouVisitedPages.clear()
+            pendingImportTitle = ""
+            pendingImportAuthor = ""
+            pendingImportUrl = ""
         }
         val address = urlInput.text.toString().trim()
         if (!address.startsWith("https://") && !address.startsWith("http://")) {
@@ -893,6 +913,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "http:// または https:// から始まるURLを入力してください。"
             return
         }
+        if (episodeId == null) pendingImportUrl = address
         stopReading()
         statusText.text = "ページを読み込んでいます…"
         hiddenWebView.loadUrl(address)
@@ -975,6 +996,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentStoryId: String? = null
     private var currentEpisodeId: String? = null
     private var pendingEpisodeDownloadId: String? = null
+    private var pendingImportTitle: String = ""
+    private var pendingImportAuthor: String = ""
+    private var pendingImportUrl: String = ""
     private val batchEpisodeQueue = mutableListOf<String>()
     private var batchCurrentEpisodeId: String? = null
     private var batchTargetCharacters: Int = 0
@@ -2355,10 +2379,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(20), dp(8), dp(20), 0)
         }
         val pageLines = novelInput.text.toString().lines().map { it.trim() }.filter { it.isNotBlank() }
-        val detectedTitle = pageLines.firstOrNull()
-            ?.takeIf { !it.startsWith("作者：") && it.length <= 160 }.orEmpty()
-        val detectedAuthor = pageLines.firstOrNull { it.startsWith("作者：") }
-            ?.removePrefix("作者：")?.trim().orEmpty()
+        val detectedTitle = pendingImportTitle.ifBlank {
+            pageLines.firstOrNull()
+                ?.takeIf { !it.startsWith("作者：") && it.length <= 160 }.orEmpty()
+        }
+        val detectedAuthor = pendingImportAuthor.ifBlank {
+            pageLines.firstOrNull { it.startsWith("作者：") }
+                ?.removePrefix("作者：")?.trim().orEmpty()
+        }
         val title = EditText(this).apply {
             hint = "作品名（必須）"
             setText(detectedTitle)
@@ -2370,7 +2398,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val url = EditText(this).apply {
             hint = "作品ページのURL（任意）"
             maxLines = 2
-            setText(urlInput.text.toString().trim())
+            setText(pendingImportUrl.ifBlank { urlInput.text.toString().trim() })
         }
         panel.addView(title)
         panel.addView(author)
