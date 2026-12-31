@@ -1305,12 +1305,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 </style></head><body>$displayHtml
                 <script>
                 (function() {
-                  var lastTap = 0;
+                  var lastTap = 0, startX = 0, startY = 0, startAt = 0, moved = false;
+                  document.addEventListener('touchstart', function(event) {
+                    if (!event.touches || event.touches.length !== 1) return;
+                    startX = event.touches[0].clientX;
+                    startY = event.touches[0].clientY;
+                    startAt = Date.now();
+                    moved = false;
+                  }, { passive: true });
+                  document.addEventListener('touchmove', function(event) {
+                    if (!event.touches || event.touches.length !== 1) return;
+                    var touch = event.touches[0];
+                    if (Math.abs(touch.clientX - startX) > 10 ||
+                        Math.abs(touch.clientY - startY) > 10) moved = true;
+                  }, { passive: true });
                   document.addEventListener('touchend', function(event) {
                     if (!event.changedTouches || event.changedTouches.length !== 1) return;
+                    var touch = event.changedTouches[0];
                     var now = Date.now();
+                    if (moved || now - startAt > 300) {
+                      lastTap = 0;
+                      return;
+                    }
                     if (now - lastTap < 350) {
-                      var touch = event.changedTouches[0];
                       var range = document.caretRangeFromPoint(touch.clientX, touch.clientY);
                       if (range) {
                         var selection = window.getSelection();
@@ -2205,14 +2222,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val favoriteCheck = CheckBox(this).apply {
             contentDescription = "お気に入り"
             isChecked = initiallyFavorite
+            var reverting = false
             setOnCheckedChangeListener { _, checked ->
+                if (reverting) return@setOnCheckedChangeListener
                 val saved = collectionStore().setFavorite(workId, checked)
                 statusText.text = when {
                     !saved -> "お気に入り状態を保存できませんでした。"
                     checked -> "「$title」をお気に入りに追加しました。"
                     else -> "「$title」のお気に入りを解除しました。"
                 }
-                if (!saved) isChecked = !checked
+                if (!saved) {
+                    reverting = true
+                    isChecked = !checked
+                    reverting = false
+                }
             }
         }
         row.addView(favoriteCheck, LinearLayout.LayoutParams(-2, -2))
