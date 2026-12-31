@@ -34,6 +34,8 @@ enum class EpisodeDownloadState {
     FAILED
 }
 
+data class NovelEpisodeImport(val title: String, val url: String)
+
 data class NovelEpisode(
     val id: String,
     val workId: String,
