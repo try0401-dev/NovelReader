@@ -481,10 +481,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             speechTextOverride = readingText.takeIf { it.isNotBlank() }
                             statusText.text = extracted.optString(2).ifBlank { "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。" }
                             saveSettings()
+                            val pendingId = pendingEpisodeDownloadId
+                            pendingEpisodeDownloadId = null
+                            if (pendingId != null) {
+                                val episode = collectionStore().load().episodes.firstOrNull { it.id == pendingId }
+                                if (episode != null) saveCurrentTextToEpisode(episode)
+                                else statusText.text = "本文は取得しましたが、対象エピソードが見つかりません。"
+                            }
                         } else {
+                            pendingEpisodeDownloadId = null
                             statusText.text = "本文を取得できませんでした。このサイトは読み込みに対応していない可能性があります。"
                         }
                     } catch (_: Exception) {
+                        pendingEpisodeDownloadId = null
                         statusText.text = "本文の取得に失敗しました。本文を手動で貼り付けてください。"
                     }
                 }
@@ -540,13 +549,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun loadPage() {
+    private fun loadPage(episodeId: String? = null) {
         val address = urlInput.text.toString().trim()
         if (!address.startsWith("https://") && !address.startsWith("http://")) {
             statusText.text = "http:// または https:// から始まるURLを入力してください。"
             return
         }
         stopReading()
+        pendingEpisodeDownloadId = episodeId
         statusText.text = "ページを読み込んでいます…"
         hiddenWebView.loadUrl(address)
     }
@@ -611,6 +621,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var activeUtteranceStartOffset = 0
     private var currentStoryId: String? = null
     private var currentEpisodeId: String? = null
+    private var pendingEpisodeDownloadId: String? = null
 
     // 画面表示用の原文と、音声合成へ渡す文章を別々に扱う。
     // ルビなどの読み上げ用変換を行っても、表示用の原文は保持する。
@@ -1344,6 +1355,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (episode.downloadState == EpisodeDownloadState.DOWNLOADED) {
                 options.add("保存した本文を開く")
             } else {
+                options.add("URLから本文を取得して保存")
                 options.add("現在の本文をこのエピソードに保存")
             }
             options.add("タイトル・URLを編集")
@@ -1357,6 +1369,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setMessage(message)
             .setItems(options.toTypedArray()) { _, which ->
                 when (options[which]) {
+                    "URLから本文を取得して保存" -> {
+                        if (episode.url.isBlank()) {
+                            statusText.text = "このエピソードにはURLが登録されていません。"
+                        } else {
+                            urlInput.setText(episode.url)
+                            loadPage(episode.id)
+                        }
+                    }
                     "現在の本文をこのエピソードに保存" -> saveCurrentTextToEpisode(episode)
                     "保存した本文を開く" -> openEpisodeContent(episode)
                     "タイトル・URLを編集" -> promptEditEpisode(episode)
