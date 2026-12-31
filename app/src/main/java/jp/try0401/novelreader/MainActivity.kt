@@ -68,6 +68,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var announceTimeOnPause = false
     private var speechTextOverride: String? = null
     private var sourceRubyRules: List<PronunciationRule> = emptyList()
+    @Volatile private var autoRubyAnnotations: List<InferredRuby> = emptyList()
     private var utteranceCounter = 0
     private val speechHandler = Handler(Looper.getMainLooper())
     private val sleepTimerHandler = Handler(Looper.getMainLooper())
@@ -170,6 +171,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 speechTextOverride = null
                 sourceRubyRules = emptyList()
+                autoRubyAnnotations = emptyList()
                 currentStoryId = null
                 currentEpisodeId = null
                 prefs.edit().remove("current_story_id").remove("current_episode_id").apply()
@@ -307,6 +309,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         content.addView(Button(this).apply {
             text = "読み辞書を管理"
             setOnClickListener { showDictionaryDialog() }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
+            text = "自動ルビを推測"
+            setOnClickListener { inferRubyForCurrentText() }
         }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
             text = "本文と設定を保存"
@@ -2924,6 +2930,41 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun loadSourceRubyRulesForEpisode(episodeId: String): List<PronunciationRule> =
         PronunciationDictionary.decode(prefs.getString("source_ruby_episode_$episodeId", null))
 
+    private fun inferRubyForCurrentText() {
+        val source = novelInput.text.toString()
+        if (source.isBlank()) {
+            statusText.text = "先に小説本文を読み込んでください。"
+            return
+        }
+        if (source.length > 200_000) {
+            statusText.text = "本文が長すぎるため、自動ルビ推測は20万文字以内で実行してください。"
+            return
+        }
+        statusText.text = "Kuromojiで読み方を解析しています..."
+        Thread {
+            try {
+                val inferred = KuromojiPronunciationAnalyzer.analyze(source)
+                runOnUiThread {
+                    if (novelInput.text.toString() != source) {
+                        statusText.text = "解析中に本文が変更されたため、結果を適用しませんでした。"
+                        return@runOnUiThread
+                    }
+                    autoRubyAnnotations = inferred
+                    applyRubyAnnotations()
+                    if (verticalWritingEnabled) applyReaderDisplaySettings()
+                    statusText.text = "自動推測したルビを " + inferred.size +
+                        " 件表示しました。推測結果なので、必要に応じてタップして辞書に登録・修正してください。"
+                }
+            } catch (_: Throwable) {
+                runOnUiThread {
+                    autoRubyAnnotations = emptyList()
+                    applyRubyAnnotations()
+                    statusText.text = "Kuromojiの初期化または解析に失敗しました。既存の読み上げ機能はそのまま利用できます。"
+                }
+            }
+        }.start()
+    }
+
     private fun applyRubyAnnotations() {
         if (!::novelInput.isInitialized) return
         val editable = novelInput.text as? Spannable ?: return
@@ -2980,6 +3021,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
+        }
+        // Kuromojiの推測は既存のルビ・ユーザー辞書の範囲を上書きしない。
+        for (annotation in autoRubyAnnotations) {
+            if (annotation.start < 0 || annotation.end > text.length ||
+                annotation.start >= annotation.end ||
+                (annotation.start until annotation.end).any { occupied[it] }) continue
+            (annotation.start until annotation.end).forEach { occupied[it] = true }
+            editable.setSpan(
+                RubyTextSpan(annotation.reading),
+                annotation.start,
+                annotation.end,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            editable.setSpan(
+                object : ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        promptDictionaryEntry(null, annotation.word, annotation.reading)
+                    }
+                    override fun updateDrawState(ds: TextPaint) {
+                        ds.isUnderlineText = false
+                    }
+                },
+                annotation.start,
+                annotation.end,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
         }
     }
 
