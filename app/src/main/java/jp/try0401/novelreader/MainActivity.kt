@@ -2126,6 +2126,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .filter { it.workId == workId && it.archivedAt != null }
             .sortedBy { it.orderIndex }
         val labels = archived.map { "${it.orderIndex + 1}. ${it.title} — 既読・アーカイブ" }
+        if (archived.isEmpty()) {
+            statusText.text = "アーカイブされたエピソードはありません。"
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("アーカイブ：${work.title}")
             .setItems(labels.toTypedArray()) { _, which ->
