@@ -182,6 +182,68 @@ class NovelCollectionStore(context: Context) {
     }
 
     @Synchronized
+    fun setFavorite(workId: String, favorite: Boolean): Boolean {
+        val current = load()
+        val work = current.works.firstOrNull { it.id == workId } ?: return false
+        return updateWork(work.copy(isFavorite = favorite))
+    }
+
+    @Synchronized
+    fun setEpisodeRead(episodeId: String, read: Boolean): Boolean {
+        val current = load()
+        val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false
+        return updateEpisode(episode.copy(
+            isRead = read,
+            archivedAt = if (read) episode.archivedAt else null
+        ))
+    }
+
+    @Synchronized
+    fun archiveEpisode(episodeId: String): Boolean {
+        val current = load()
+        val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false
+        if (!episode.isRead || episode.downloadState != EpisodeDownloadState.DOWNLOADED) return false
+        return updateEpisode(episode.copy(archivedAt = System.currentTimeMillis()))
+    }
+
+    @Synchronized
+    fun restoreArchivedEpisode(episodeId: String): Boolean {
+        val current = load()
+        val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false
+        if (episode.archivedAt == null) return false
+        return updateEpisode(episode.copy(archivedAt = null))
+    }
+
+    @Synchronized
+    fun saveBookmark(
+        episodeId: String,
+        chunkIndex: Int,
+        chunkOffset: Int,
+        label: String = ""
+    ): Boolean {
+        if (chunkIndex < 0 || chunkOffset < 0) return false
+        val current = load()
+        val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false
+        return updateEpisode(episode.copy(
+            bookmarkChunkIndex = chunkIndex,
+            bookmarkChunkOffset = chunkOffset,
+            bookmarkLabel = label.trim().ifBlank { null }
+        ))
+    }
+
+    @Synchronized
+    fun clearBookmark(episodeId: String): Boolean {
+        val current = load()
+        val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false
+        if (episode.bookmarkChunkIndex == null) return false
+        return updateEpisode(episode.copy(
+            bookmarkChunkIndex = null,
+            bookmarkChunkOffset = null,
+            bookmarkLabel = null
+        ))
+    }
+
+    @Synchronized
     fun moveEpisode(episodeId: String, direction: Int): Boolean {
         val current = load()
         val reordered = EpisodeOrderManager.move(current, episodeId, direction) ?: return false
