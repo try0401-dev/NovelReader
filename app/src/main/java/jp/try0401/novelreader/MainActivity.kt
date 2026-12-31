@@ -890,10 +890,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (utteranceId?.startsWith("novel_") == true) {
                     runOnUiThread {
                         if (utteranceId == activeNovelUtteranceId) {
-                            chunkOffset = (activeUtteranceStartOffset + end).coerceIn(0, chunks.getOrNull(chunkIndex)?.length ?: 0)
+                            val utteranceChunk = activeUtteranceChunkIndex
+                            if (utteranceChunk !in chunks.indices) return@runOnUiThread
+                            chunkOffset = (activeUtteranceStartOffset + end)
+                                .coerceIn(0, chunks[utteranceChunk].length)
                             if (highlightEnabledForCurrentText) {
-                                val highlightStart = activeUtteranceStartOffset + start
-                                val highlightEnd = activeUtteranceStartOffset + end
+                                val highlightStart = activeUtteranceDisplayStartOffset + start
+                                val highlightEnd = activeUtteranceDisplayStartOffset + end
                                 if (verticalWritingEnabled && readerWebView.visibility == View.VISIBLE) {
                                     updateVerticalReadingHighlight(highlightStart, highlightEnd)
                                 } else {
@@ -936,6 +939,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private var activeNovelUtteranceId: String? = null
     private var activeUtteranceStartOffset = 0
+    private var activeUtteranceDisplayStartOffset = 0
+    private var activeUtteranceChunkIndex = -1
+    private var chunkDisplayStartOffsets: List<Int> = emptyList()
     private var currentStoryId: String? = null
     private var currentEpisodeId: String? = null
     private var pendingEpisodeDownloadId: String? = null
@@ -971,12 +977,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         if (!resume) {
             chunks = splitText(text)
+            chunkDisplayStartOffsets = buildChunkDisplayStartOffsets(currentTextDocument().displayText.trim(), chunks)
             chunkIndex = 0
             chunkOffset = 0
             saveCurrentStoryPosition()
             saveCurrentEpisodePosition()
         } else if (chunks.isEmpty()) {
             chunks = splitText(text)
+            chunkDisplayStartOffsets = buildChunkDisplayStartOffsets(currentTextDocument().displayText.trim(), chunks)
             val savedPosition = findCurrentStoryRecord()
             val savedEpisode = currentEpisodeId?.let { id ->
                 collectionStore().load().episodes.firstOrNull { it.id == id }
@@ -994,6 +1002,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else if (!paused && chunkIndex >= chunks.size) {
             chunkIndex = 0
             chunkOffset = 0
+        }
+        if (chunkDisplayStartOffsets.size != chunks.size) {
+            chunkDisplayStartOffsets = buildChunkDisplayStartOffsets(currentTextDocument().displayText.trim(), chunks)
         }
         paused = false
         readingInProgress = true
@@ -1040,6 +1051,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val id = "novel_${chunkIndex}_${utteranceCounter++}"
         activeNovelUtteranceId = id
         activeUtteranceStartOffset = offset
+        activeUtteranceChunkIndex = chunkIndex
+        val displayChunkStart = chunkDisplayStartOffsets.getOrNull(chunkIndex)?.takeIf { it >= 0 } ?: 0
+        activeUtteranceDisplayStartOffset = displayChunkStart + offset
         speechEngine.speak(remaining, TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
@@ -1492,9 +1506,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun updateVerticalReadingHighlight(start: Int, end: Int) {
-        if (!::readerWebView.isInitialized) return
+        if (!::readerWebView.isInitialized || end <= start) return
         val script = """
             (function() {
+              document.querySelectorAll('.tts-highlight-overlay').forEach(function(node) { node.remove(); });
               const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
                 acceptNode: function(node) {
                   return node.parentElement && node.parentElement.closest("rt")
@@ -1507,39 +1522,72 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
               while (walker.nextNode()) {
                 const node = walker.currentNode;
                 const length = node.nodeValue.length;
-                if (!startNode && remainingStart <= length) {
-                  startNode = node;
-                  startOffset = remainingStart;
+                if (!startNode) {
+                  if (remainingStart < length) {
+                    startNode = node;
+                    startOffset = remainingStart;
+                  } else {
+                    remainingStart -= length;
+                  }
                 }
-                if (!endNode && remainingEnd <= length) {
-                  endNode = node;
-                  endOffset = remainingEnd;
-                  break;
+                if (!endNode) {
+                  if (remainingEnd <= length) {
+                    endNode = node;
+                    endOffset = remainingEnd;
+                    break;
+                  }
+                  remainingEnd -= length;
                 }
-                if (!startNode) remainingStart -= length;
-                remainingEnd -= length;
               }
               if (!startNode || !endNode) return;
               const range = document.createRange();
               range.setStart(startNode, Math.min(startOffset, startNode.length));
               range.setEnd(endNode, Math.min(endOffset, endNode.length));
-              const selection = window.getSelection();
-              selection.removeAllRanges();
-              selection.addRange(range);
               const rect = range.getBoundingClientRect();
-              window.scrollBy({ left: rect.left - window.innerWidth / 2, top: rect.top - window.innerHeight / 3, behavior: "instant" });
+              window.scrollBy({ left: rect.left - window.innerWidth / 2,
+                                top: rect.top - window.innerHeight / 3,
+                                behavior: "instant" });
+              requestAnimationFrame(function() {
+                Array.from(range.getClientRects()).forEach(function(box) {
+                  const mark = document.createElement('div');
+                  mark.className = 'tts-highlight-overlay';
+                  mark.style.cssText = 'position:fixed;pointer-events:none;z-index:9999;' +
+                    'background:rgba(255,224,130,0.72);left:' + box.left + 'px;top:' + box.top +
+                    'px;width:' + Math.max(2, box.width) + 'px;height:' + Math.max(2, box.height) + 'px;';
+                  document.body.appendChild(mark);
+                });
+              });
             })();
         """.trimIndent()
         readerWebView.evaluateJavascript(script, null)
     }
-
     private fun clearReadingHighlight() {
         activeHighlightSpan?.let { span ->
             if (::novelInput.isInitialized) novelInput.text.removeSpan(span)
         }
         activeHighlightSpan = null
         if (::readerWebView.isInitialized && verticalWritingEnabled) {
-            readerWebView.evaluateJavascript("window.getSelection().removeAllRanges();", null)
+            readerWebView.evaluateJavascript(
+                "document.querySelectorAll('.tts-highlight-overlay').forEach(function(node) { node.remove(); });",
+                null
+            )
+        }
+    }
+
+    private fun buildChunkDisplayStartOffsets(displayText: String, speechChunks: List<String>): List<Int> {
+        var searchFrom = 0
+        return speechChunks.map { chunk ->
+            if (chunk == longPauseToken || chunk.startsWith("__NOVEL_READER_PAUSE_")) {
+                -1
+            } else {
+                val found = displayText.indexOf(chunk, searchFrom)
+                if (found >= 0) {
+                    searchFrom = found + chunk.length
+                    found
+                } else {
+                    searchFrom.coerceAtMost(displayText.length)
+                }
+            }
         }
     }
 
