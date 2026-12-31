@@ -2025,19 +2025,45 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showReadingHistoryDialog() {
+        data class HistoryItem(
+            val label: String,
+            val lastReadAt: Long,
+            val episode: NovelEpisode? = null,
+            val savedStory: JSONObject? = null
+        )
         val collection = collectionStore().load()
         val workById = collection.works.associateBy { it.id }
-        val history = collection.episodes
+        val episodeHistory = collection.episodes
             .filter { it.lastReadAt > 0L && it.downloadState == EpisodeDownloadState.DOWNLOADED }
-            .sortedByDescending { it.lastReadAt }
-        val labels = history.map { episode ->
-            val workTitle = workById[episode.workId]?.title ?: "作品不明"
-            "${workTitle} / ${episode.title}"
-        }.toTypedArray()
+            .map { episode ->
+                val workTitle = workById[episode.workId]?.title ?: "作品不明"
+                HistoryItem("${workTitle} / ${episode.title}", episode.lastReadAt, episode = episode)
+            }
+        val savedStoryHistory = (0 until loadStoryRecords().length()).mapNotNull { index ->
+            val item = loadStoryRecords().optJSONObject(index) ?: return@mapNotNull null
+            val lastReadAt = item.optLong("lastReadAt", 0L)
+            if (lastReadAt <= 0L) null
+            else HistoryItem(
+                "${item.optString("title", "無題の小説")}（保存した小説）",
+                lastReadAt,
+                savedStory = JSONObject(item.toString())
+            )
+        }
+        val history = (episodeHistory + savedStoryHistory).sortedByDescending { it.lastReadAt }
+        val labels = history.map { it.label }.toTypedArray()
+        if (history.isEmpty()) {
+            statusText.text = "閲覧履歴はまだありません。"
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("閲覧履歴")
             .setItems(labels) { _, which ->
-                history.getOrNull(which)?.let { openEpisodeContent(it) }
+                history.getOrNull(which)?.let { item ->
+                    when {
+                        item.episode != null -> openEpisodeContent(item.episode)
+                        item.savedStory != null -> openSavedStory(item.savedStory)
+                    }
+                }
             }
             .setNegativeButton("閉じる", null)
             .show()
