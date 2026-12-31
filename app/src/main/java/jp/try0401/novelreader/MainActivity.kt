@@ -1917,6 +1917,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             append("\n本文文字数：")
             append(episode.characterCount)
             append(" 文字")
+            append("\n読書状態：")
+            append(if (episode.isRead) "既読" else "未読")
+            if (episode.archivedAt != null) append("（アーカイブ）")
+            append("\nしおり：")
+            append(if (episode.bookmarkChunkIndex != null) "設定済み" else "未設定")
         }
         val siblings = collectionStore().load().episodes
             .filter { it.workId == episode.workId }
@@ -1926,6 +1931,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (episode.downloadState != EpisodeDownloadState.DOWNLOADING) {
             if (episode.downloadState == EpisodeDownloadState.DOWNLOADED) {
                 options.add("保存した本文を開く")
+                options.add(if (episode.isRead) "未読に戻す" else "既読にする")
+                if (episode.isRead && episode.archivedAt == null) options.add("アーカイブへ移動")
+                if (episode.archivedAt != null) options.add("アーカイブから戻す")
+                if (currentEpisodeId == episode.id && chunks.isNotEmpty()) {
+                    options.add("現在位置をしおりに保存")
+                }
+                if (episode.bookmarkChunkIndex != null) {
+                    options.add("しおりから再開")
+                    options.add("しおりを削除")
+                }
             } else {
                 options.add("URLから本文を取得して保存")
                 options.add("現在の本文をこのエピソードに保存")
@@ -1951,6 +1966,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
                     "現在の本文をこのエピソードに保存" -> saveCurrentTextToEpisode(episode)
                     "保存した本文を開く" -> openEpisodeContent(episode)
+                    "既読にする" -> {
+                        statusText.text = if (collectionStore().setEpisodeRead(episode.id, true)) "既読にしました。" else "既読状態を変更できませんでした。"
+                    }
+                    "未読に戻す" -> {
+                        statusText.text = if (collectionStore().setEpisodeRead(episode.id, false)) "未読に戻しました。" else "未読状態を変更できませんでした。"
+                    }
+                    "アーカイブへ移動" -> {
+                        statusText.text = if (collectionStore().archiveEpisode(episode.id)) "アーカイブへ移動しました。" else "アーカイブできませんでした。"
+                    }
+                    "アーカイブから戻す" -> {
+                        statusText.text = if (collectionStore().restoreArchivedEpisode(episode.id)) "本棚に戻しました。" else "復元できませんでした。"
+                    }
+                    "現在位置をしおりに保存" -> {
+                        statusText.text = if (collectionStore().saveBookmark(episode.id, chunkIndex, chunkOffset, "しおり")) "しおりを保存しました。" else "しおりを保存できませんでした。"
+                    }
+                    "しおりから再開" -> resumeFromBookmark(episode)
+                    "しおりを削除" -> {
+                        statusText.text = if (collectionStore().clearBookmark(episode.id)) "しおりを削除しました。" else "しおりを削除できませんでした。"
+                    }
                     "タイトル・URLを編集" -> promptEditEpisode(episode)
                     "一つ上へ移動" -> {
                         statusText.text = if (collectionStore().moveEpisode(episode.id, -1)) {
@@ -1966,6 +2000,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             .show()
+    }
+
+    private fun resumeFromBookmark(episode: NovelEpisode) {
+        val bookmarkIndex = episode.bookmarkChunkIndex ?: return
+        if (!ttsReady) {
+            statusText.text = "音声合成の準備中です。"
+            return
+        }
+        openEpisodeContent(episode)
+        val text = applyPronunciationDictionary(currentTextDocument().speechText.trim())
+        chunks = splitText(text)
+        chunkIndex = bookmarkIndex.coerceIn(0, chunks.size)
+        chunkOffset = if (chunkIndex < chunks.size) {
+            (episode.bookmarkChunkOffset ?: 0).coerceIn(0, chunks[chunkIndex].length)
+        } else 0
+        paused = false
+        speechEngine.setSpeechRate(speed)
+        speakCurrentChunk()
     }
 
     private fun episodeContentStore() = EpisodeContentStore(java.io.File(filesDir, "episodes"))
@@ -2312,7 +2364,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         store.updateEpisode(episode.copy(
             lastChunkIndex = chunkIndex,
             lastChunkOffset = chunkOffset,
-            lastReadAt = System.currentTimeMillis()
+            lastReadAt = System.currentTimeMillis(),
+            isRead = episode.isRead || (chunks.isNotEmpty() && chunkIndex >= chunks.size)
         ))
     }
 
