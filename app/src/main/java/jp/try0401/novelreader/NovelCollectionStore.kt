@@ -104,8 +104,8 @@ class NovelCollectionStore(context: Context) {
         val cleanTitle = title.trim()
         val baseUrl = sourceUrl.trim().trimEnd('/') + "/"
         val cleanEpisodes = episodes.map {
-            NovelEpisodeImport(it.title.trim(), it.url.trim())
-        }.filter { it.title.isNotBlank() && it.url.startsWith("http") }
+            NovelEpisodeImport(it.number, it.title.trim(), it.url.trim())
+        }.filter { it.number > 0 && it.title.isNotBlank() && it.url.startsWith("http") }
         if (cleanTitle.isBlank() || baseUrl == "/" || cleanEpisodes.isEmpty()) return -1
 
         val current = load()
@@ -143,16 +143,18 @@ class NovelCollectionStore(context: Context) {
         }
 
         val existingUrls = current.episodes.filter { it.workId == work.id }.map { it.url }.toSet()
-        var nextOrder = (current.episodes.filter { it.workId == work.id }
-            .maxOfOrNull { it.orderIndex } ?: -1) + 1
-        val additions = cleanEpisodes.distinctBy { it.url }.filter { it.url !in existingUrls }
+        val existingOrders = current.episodes.filter { it.workId == work.id }
+            .map { it.orderIndex }.toSet()
+        val additions = cleanEpisodes.distinctBy { it.url }.distinctBy { it.number }
+            .filter { it.url !in existingUrls && (it.number - 1) !in existingOrders }
+            .sortedBy { it.number }
             .map { item ->
                 NovelEpisode(
                     id = newId("episode"),
                     workId = work.id,
                     title = item.title,
                     url = item.url,
-                    orderIndex = nextOrder++
+                    orderIndex = item.number - 1
                 )
             }
         val updated = current.copy(
