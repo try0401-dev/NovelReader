@@ -337,8 +337,98 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return JSON.stringify([resultText, resultText, siteLabel + "：作品名・作者名・本文を抽出しました。"]);
                       }
 
+                      // 未対応サイト向けの汎用抽出。
+                      // ページ全体を無条件に読むことは避け、本文らしさを数値評価して候補を選ぶ。
                       if (!isAozora) {
-                        return JSON.stringify(["", "", "このサイトの本文抽出方法はまだ登録されていません。ページ全体の読み上げは行いません。"]);
+                        const genericTitle =
+                          (document.querySelector('meta[property="og:title"]')?.content || "").trim() ||
+                          (document.querySelector("h1")?.innerText || "").trim();
+                        const genericAuthor =
+                          (document.querySelector('meta[name="author"]')?.content || "").trim() ||
+                          (document.querySelector('[rel="author"], .author, .byline, [itemprop="author"]')?.innerText || "").trim();
+
+                        const candidateSelectors = [
+                          '[itemprop="articleBody"]', "article", "main", '[role="main"]',
+                          ".novel-body", ".novel_body", ".novel_text", ".noveltext",
+                          ".episode-body", ".episode_body", ".entry-content", ".post-content",
+                          ".article-body", ".article_content", "#novel_text", "#content", "#main"
+                        ];
+                        const candidates = [];
+                        const seenCandidates = new Set();
+                        candidateSelectors.forEach(selector => {
+                          document.querySelectorAll(selector).forEach(node => {
+                            if (!seenCandidates.has(node)) {
+                              seenCandidates.add(node);
+                              candidates.push(node);
+                            }
+                          });
+                        });
+
+                        const removeSelectors = [
+                          "script", "style", "noscript", "nav", "header", "footer",
+                          "button", "form", "aside", "iframe", "svg",
+                          ".ad", ".ads", ".advertisement", ".banner", ".share",
+                          ".social", ".sns", ".breadcrumb", ".pagination",
+                          ".table-of-contents", ".toc", ".navigation",
+                          "[aria-hidden='true']"
+                        ];
+
+                        const scoredCandidates = candidates.map(node => {
+                          const clone = node.cloneNode(true);
+                          clone.querySelectorAll(removeSelectors.join(",")).forEach(child => child.remove());
+                          clone.querySelectorAll("rp").forEach(child => child.remove());
+                          const text = (clone.innerText || clone.textContent || "").trim();
+                          const paragraphs = clone.querySelectorAll("p").length;
+                          const links = Array.from(clone.querySelectorAll("a"))
+                            .reduce((sum, link) => sum + (link.innerText || link.textContent || "").trim().length, 0);
+                          const linkRatio = text.length ? Math.min(1, links / text.length) : 1;
+                          const lengthScore = Math.min(text.length, 12000);
+                          const paragraphScore = Math.min(paragraphs, 80) * 35;
+                          const linkPenalty = linkRatio * 1800;
+                          const score = lengthScore + paragraphScore - linkPenalty;
+                          return { node, text, score, paragraphs, linkRatio };
+                        }).filter(item =>
+                          item.text.length >= 200 &&
+                          (item.paragraphs >= 3 || item.text.length >= 600) &&
+                          item.linkRatio < 0.35
+                        ).sort((a, b) => b.score - a.score);
+
+                        if (scoredCandidates.length === 0) {
+                          return JSON.stringify(["", "", "このページから小説本文らしい領域を特定できませんでした。ページ全体は読み上げません。対応サイトの追加またはHTMLファイルの読み込みを検討してください。"]);
+                        }
+
+                        const selected = scoredCandidates[0].node.cloneNode(true);
+                        selected.querySelectorAll(removeSelectors.join(",")).forEach(child => child.remove());
+                        const displayStory = (selected.innerText || selected.textContent || "").trim();
+                        selected.querySelectorAll("ruby").forEach(ruby => {
+                          const rt = ruby.querySelector("rt");
+                          const reading = rt
+                            ? (rt.innerText || rt.textContent || "").trim()
+                            : (ruby.textContent || "");
+                          ruby.replaceWith(document.createTextNode(reading));
+                        });
+                        const speechStory = (selected.innerText || selected.textContent || "").trim();
+                        if (!displayStory || !speechStory) {
+                          return JSON.stringify(["", "", "本文候補は見つかりましたが、文章を抽出できませんでした。"]);
+                        }
+                        const displayParts = [];
+                        const speechParts = [];
+                        if (genericTitle) {
+                          displayParts.push(genericTitle);
+                          speechParts.push(genericTitle);
+                        }
+                        if (genericAuthor) {
+                          const authorLine = "作者：" + genericAuthor;
+                          displayParts.push(authorLine);
+                          speechParts.push(authorLine);
+                        }
+                        displayParts.push(displayStory);
+                        speechParts.push(speechStory);
+                        return JSON.stringify([
+                          displayParts.join("\n\n"),
+                          speechParts.join("\n\n"),
+                          "汎用抽出：本文らしい領域を判定して抽出しました。サイトによっては本文の一部が欠けたり、余分な文章が含まれる場合があります。"
+                        ]);
                       }
 
                       const displayText = body.innerText || "";
