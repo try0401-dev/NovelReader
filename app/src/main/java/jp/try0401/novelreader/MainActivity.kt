@@ -550,13 +550,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun loadPage(episodeId: String? = null) {
+        pendingEpisodeDownloadId = episodeId
         val address = urlInput.text.toString().trim()
         if (!address.startsWith("https://") && !address.startsWith("http://")) {
+            pendingEpisodeDownloadId = null
             statusText.text = "http:// または https:// から始まるURLを入力してください。"
             return
         }
         stopReading()
-        pendingEpisodeDownloadId = episodeId
         statusText.text = "ページを読み込んでいます…"
         hiddenWebView.loadUrl(address)
     }
