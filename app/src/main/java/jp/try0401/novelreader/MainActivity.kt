@@ -259,6 +259,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                       const isNarou = host === "ncode.syosetu.com" || host === "novel18.syosetu.com";
                       const isAozora = host.endsWith("aozora.gr.jp") ||
                         !!document.querySelector("#card, #bibliographical_information, .bibliographical_information");
+                      const extractRubyMappings = root => Array.from(root.querySelectorAll("ruby")).map(ruby => {
+                        const base = Array.from(ruby.childNodes)
+                          .filter(node => !(node.nodeType === 1 && /^(RT|RP)$/.test(node.tagName)))
+                          .map(node => node.textContent || "").join("").trim();
+                        const reading = Array.from(ruby.querySelectorAll("rt"))
+                          .map(node => (node.innerText || node.textContent || "").trim())
+                          .join("").trim();
+                        return { word: base, reading: reading };
+                      }).filter(item => item.word && item.reading);
 
                       // 小説家になろうの作品トップ（/nコード/）は本文ではなく話一覧として扱う。
                       if (isNarou) {
@@ -358,7 +367,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return JSON.stringify([
                           displayParts.join("\n\n"),
                           speechParts.join("\n\n"),
-                          "小説家になろう：漢字の原文を表示用に保持し、ルビの読みを読み上げ用に分離しました。"
+                          "小説家になろう：漢字の原文を表示用に保持し、ルビの読みを読み上げ用に分離しました。",
+                          "",
+                          JSON.stringify(bodyNodes.flatMap(node => extractRubyMappings(node)))
                         ]);
                       }
 
@@ -422,7 +433,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return JSON.stringify([
                           displayPieces.join("\n\n"),
                           speechPieces.join("\n\n"),
-                          siteLabel + "：原文とルビ読みを分離して抽出しました。"
+                          siteLabel + "：原文とルビ読みを分離して抽出しました。",
+                          "",
+                          JSON.stringify(extractRubyMappings(siteBody))
                         ]);
                       }
 
@@ -518,7 +531,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return JSON.stringify([
                           displayParts.join("\n\n"),
                           speechParts.join("\n\n"),
-                          "汎用抽出：本文らしい領域を判定して抽出しました。サイトによっては本文の一部が欠けたり、余分な文章が含まれる場合があります。"
+                          "汎用抽出：本文らしい領域を判定して抽出しました。サイトによっては本文の一部が欠けたり、余分な文章が含まれる場合があります。",
+                          "",
+                          JSON.stringify(extractRubyMappings(scoredCandidates[0].node))
                         ]);
                       }
 
