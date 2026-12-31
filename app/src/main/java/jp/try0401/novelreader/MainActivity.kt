@@ -539,7 +539,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                       const mainText = body.querySelector(".main_text");
                       const source = isAozora ? (mainText || body) : body;
-                      const clone = source.cloneNode(true);
+                      const displayClone = source.cloneNode(true);
+                      const speechClone = source.cloneNode(true);
                       let headingText = "";
                       if (isAozora && mainText) {
                         const headings = Array.from(body.querySelectorAll("h1, h2, .title, .author"));
@@ -550,19 +551,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           .filter(value => value && !seen.has(value) && seen.add(value))
                           .join("\n");
                       }
-                      clone.querySelectorAll("#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, rt, rp, #bibliographical_information, .bibliographical_information, .bibliographical-information").forEach(node => node.remove());
-                      clone.querySelectorAll("ruby").forEach(ruby => {
+                      const cleanupSelector = "#contents, .contents, .toc, .table_of_contents, .navigation, nav, script, style, #bibliographical_information, .bibliographical_information, .bibliographical-information";
+                      displayClone.querySelectorAll(cleanupSelector + ", rt, rp").forEach(node => node.remove());
+                      speechClone.querySelectorAll(cleanupSelector + ", rp").forEach(node => node.remove());
+                      speechClone.querySelectorAll("ruby").forEach(ruby => {
                         const rt = ruby.querySelector("rt");
                         const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
                         ruby.replaceWith(document.createTextNode(reading));
                       });
-                      let storyText = (clone.innerText || clone.textContent || "").trim();
+                      let displayStory = (displayClone.innerText || displayClone.textContent || "").trim();
+                      let speechStory = (speechClone.innerText || speechClone.textContent || "").trim();
                       // 青空文庫の底本・入力者等の書誌情報は本文から除外する。
-                      const bibliographyIndex = storyText.search(/(?:^|\n)底本[：:]/);
-                      if (bibliographyIndex >= 0) storyText = storyText.substring(0, bibliographyIndex).trim();
-                      const displayText = [headingText, storyText].filter(Boolean).join("\n\n");
-                      const speechText = displayText;
-                      return JSON.stringify([displayText, speechText, isAozora ? "青空文庫：作品見出しと本文を抽出しました。書誌情報は読み上げ対象から除外しました。" : "ページ本文を読み込みました。"]);
+                      const bibliographyPattern = /(?:^|\n)底本[：:]/;
+                      const displayBibliographyIndex = displayStory.search(bibliographyPattern);
+                      if (displayBibliographyIndex >= 0) displayStory = displayStory.substring(0, displayBibliographyIndex).trim();
+                      const speechBibliographyIndex = speechStory.search(bibliographyPattern);
+                      if (speechBibliographyIndex >= 0) speechStory = speechStory.substring(0, speechBibliographyIndex).trim();
+                      const displayText = [headingText, displayStory].filter(Boolean).join("\n\n");
+                      const speechText = [headingText, speechStory].filter(Boolean).join("\n\n");
+                      return JSON.stringify([
+                        displayText,
+                        speechText,
+                        isAozora ? "青空文庫：原文とルビ読みを分離し、書誌情報を除外しました。" : "ページ本文を読み込みました。",
+                        "",
+                        JSON.stringify(extractRubyMappings(source))
+                      ]);
                     })();
                 """.trimIndent()
                 view.evaluateJavascript(extractionScript) { result ->
