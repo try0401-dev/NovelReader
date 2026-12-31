@@ -636,6 +636,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             chunkIndex = 0
             chunkOffset = 0
             saveCurrentStoryPosition()
+            saveCurrentEpisodePosition()
         } else if (chunks.isEmpty()) {
             chunks = splitText(text)
             val savedPosition = findCurrentStoryRecord()
@@ -1387,7 +1388,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val files = episodeContentStore().save(episode.id, displayText, speechText)
             val updated = episode.copy(
                 downloadState = EpisodeDownloadState.DOWNLOADED,
-                fileName = files.displayFileName,
+                fileName = files.fileName,
                 characterCount = displayText.length,
                 lastChunkIndex = 0,
                 lastChunkOffset = 0,
@@ -1643,6 +1644,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         (value * resources.displayMetrics.density).toInt()
 
     override fun onPause() {
+        saveCurrentEpisodePosition()
         saveSettings()
         super.onPause()
     }
