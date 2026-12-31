@@ -2059,7 +2059,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }.setNegativeButton("戻る") { _, _ -> showDictionaryDialog() }.show()
     }
 
-    private fun promptDictionaryEntry(index: Int?) {
+    private fun promptDictionaryEntry(
+        index: Int?,
+        initialWord: String? = null,
+        initialReading: String? = null
+    ) {
         val entries = loadPronunciationEntries()
         val old = index?.let { entries.getOrNull(it) }
         val currentWorkId = currentDictionaryWorkId()
@@ -2069,11 +2073,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val word = EditText(this).apply {
             hint = "本文中の単語・表記"
-            old?.let { setText(it.word) }
+            setText(old?.word ?: initialWord.orEmpty())
         }
         val reading = EditText(this).apply {
             hint = "読み仮名（ひらがな推奨）"
-            old?.let { setText(it.reading) }
+            setText(old?.reading ?: initialReading.orEmpty())
         }
         val workOnly = CheckBox(this).apply {
             text = "この作品専用の辞書に登録"
@@ -2191,7 +2195,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             val index = latest.indexOfFirst {
                                 it.word == rule.word && it.workId == rule.workId
                             }
-                            promptDictionaryEntry(index.takeIf { it >= 0 })
+                            if (index >= 0) promptDictionaryEntry(index)
+                            else promptDictionaryEntry(null, rule.word, rule.reading)
                         }
 
                         override fun updateDrawState(ds: TextPaint) {
