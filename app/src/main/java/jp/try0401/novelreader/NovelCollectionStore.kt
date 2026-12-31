@@ -98,6 +98,17 @@ class NovelCollectionStore(context: Context) {
     }
 
     @Synchronized
+    fun deleteEpisode(episodeId: String): Boolean {
+        val current = load()
+        val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false
+        // Do not remove downloaded, downloading, or failed records: they may own local data.
+        if (episode.downloadState != EpisodeDownloadState.NOT_DOWNLOADED) return false
+        return save(current.copy(
+            episodes = current.episodes.filterNot { it.id == episodeId }
+        ))
+    }
+
+    @Synchronized
     fun deleteSeries(seriesId: String): Boolean {
         val current = load()
         if (current.series.none { it.id == seriesId }) return false
