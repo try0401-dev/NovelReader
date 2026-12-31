@@ -2062,30 +2062,85 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun showNovelCollectionsDialog() {
         val collection = collectionStore().load()
-        val labels = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val scroll = ScrollView(this)
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(rows)
         collection.series.forEach { series ->
-            val workCount = collection.works.count { it.seriesId == series.id }
-            labels.add("シリーズ：${series.title}（作品 ${workCount} 件）")
-            actions.add { showSeriesWorksDialog(series.id) }
+            val count = collection.works.count { it.seriesId == series.id }
+            rows.addView(TextView(this).apply {
+                text = "シリーズ：${series.title}（作品 ${count} 件）"
+                textSize = 16f
+                setTextColor(0xFF222222.toInt())
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                setOnClickListener { showSeriesWorksDialog(series.id) }
+            }, LinearLayout.LayoutParams(-1, -2))
         }
         collection.works.filter { it.seriesId == null }.forEach { work ->
             val episodeCount = collection.episodes.count { it.workId == work.id }
-            labels.add("未分類作品：${work.title}（エピソード ${episodeCount} 件）")
-            actions.add { showWorkEpisodesDialog(work.id) }
+            addFavoriteWorkRow(
+                rows, work.id, work.title, "エピソード ${episodeCount} 件", work.isFavorite
+            ) { showWorkEpisodesDialog(work.id) }
         }
-        if (labels.isEmpty()) labels.add("まだ登録されていません")
+        if (collection.series.isEmpty() && collection.works.isEmpty()) {
+            rows.addView(TextView(this).apply {
+                text = "まだ登録されていません"
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+            })
+        }
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, dp(360)))
         AlertDialog.Builder(this)
             .setTitle("シリーズ・作品管理")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (actions.isNotEmpty() && which < actions.size) actions[which]()
-            }
+            .setView(panel)
             .setPositiveButton("シリーズを作成") { _, _ -> promptCreateSeries() }
             .setNeutralButton("作品を追加") { _, _ -> promptCreateWork(null) }
             .setNegativeButton("閉じる", null)
             .show()
     }
 
+    private fun addFavoriteWorkRow(
+        parent: LinearLayout,
+        workId: String,
+        title: String,
+        subtitle: String,
+        initiallyFavorite: Boolean,
+        onOpen: () -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+        }
+        val titleView = TextView(this).apply {
+            text = if (subtitle.isBlank()) title else "$title\n$subtitle"
+            textSize = 15f
+            setTextColor(0xFF222222.toInt())
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            setOnClickListener { onOpen() }
+        }
+        row.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
+        val favoriteCheck = CheckBox(this).apply {
+            contentDescription = "お気に入り"
+            isChecked = initiallyFavorite
+            setOnCheckedChangeListener { _, checked ->
+                val saved = collectionStore().setFavorite(workId, checked)
+                statusText.text = when {
+                    !saved -> "お気に入り状態を保存できませんでした。"
+                    checked -> "「$title」をお気に入りに追加しました。"
+                    else -> "「$title」のお気に入りを解除しました。"
+                }
+                if (!saved) isChecked = !checked
+            }
+        }
+        row.addView(favoriteCheck, LinearLayout.LayoutParams(-2, -2))
+        row.setOnClickListener { onOpen() }
+        parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(4)
+        })
+    }
     private fun promptCreateSeries() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2118,16 +2173,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val collection = store.load()
         val series = collection.series.firstOrNull { it.id == seriesId } ?: return
         val works = collection.works.filter { it.seriesId == seriesId }
-        val labels = works.map { work ->
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val scroll = ScrollView(this)
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(rows)
+        works.forEach { work ->
             val count = collection.episodes.count { it.workId == work.id }
-            "${work.title}（エピソード ${count} 件）"
-        }.toMutableList()
-        if (labels.isEmpty()) labels.add("作品はまだ登録されていません")
+            addFavoriteWorkRow(
+                rows, work.id, work.title, "エピソード ${count} 件", work.isFavorite
+            ) { showWorkEpisodesDialog(work.id) }
+        }
+        if (works.isEmpty()) {
+            rows.addView(TextView(this).apply {
+                text = "作品はまだ登録されていません"
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+            })
+        }
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, dp(360)))
         AlertDialog.Builder(this)
             .setTitle("シリーズ：${series.title}")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (which < works.size) showWorkEpisodesDialog(works[which].id)
-            }
+            .setView(panel)
             .setPositiveButton("このシリーズに作品を追加") { _, _ ->
                 promptCreateWork(seriesId)
             }
