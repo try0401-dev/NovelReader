@@ -138,7 +138,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 speechTextOverride = null
                 currentStoryId = null
                 currentEpisodeId = null
-                prefs.edit().remove("current_story_id").apply()
+                prefs.edit().remove("current_story_id").remove("current_episode_id").apply()
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -1115,7 +1115,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 ?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
             urlInput.setText(item.optString("sourceUrl"))
             currentStoryId = item.optString("id").takeIf { it.isNotBlank() }
-            prefs.edit().putString("current_story_id", currentStoryId).apply()
+            currentEpisodeId = null
+            prefs.edit().putString("current_story_id", currentStoryId)
+                .remove("current_episode_id").apply()
             statusText.text = "「${item.optString("title")}」を開きました。再開ボタンで前回の続きから読めます。"
             saveSettings()
         } catch (_: Exception) { statusText.text = "保存した小説を開けませんでした。" }
@@ -1400,6 +1402,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 return
             }
             currentEpisodeId = episode.id
+            saveSettings()
             statusText.text = "「${episode.title}」の本文を保存しました。"
         } catch (_: Exception) {
             statusText.text = "エピソード本文を保存できませんでした。"
@@ -1585,10 +1588,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun restoreSettings() {
         val restoredStoryId = prefs.getString("current_story_id", null)
+        val restoredEpisodeId = prefs.getString("current_episode_id", null)
         urlInput.setText(prefs.getString("url", ""))
         novelInput.setText(prefs.getString("text", ""))
         speechTextOverride = prefs.getString("speech_text_override", null)
         currentStoryId = restoredStoryId
+        currentEpisodeId = restoredEpisodeId
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
         announceTimeOnPause = prefs.getBoolean("announce_time_on_pause", false)
@@ -1607,6 +1612,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .putFloat("text_size", textSizeSp)
             .putBoolean("announce_time_on_pause", announceTimeOnPause)
             .putString("current_story_id", currentStoryId)
+            .putString("current_episode_id", currentEpisodeId)
             .apply()
         if (speechTextOverride != null) {
             prefs.edit().putString("speech_text_override", speechTextOverride).apply()
