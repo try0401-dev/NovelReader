@@ -102,7 +102,7 @@ class NovelCollectionStore(context: Context) {
         val current = load()
         val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false
         // Do not remove downloaded, downloading, or failed records: they may own local data.
-        if (episode.downloadState != EpisodeDownloadState.NOT_DOWNLOADED) return false
+        if (!NovelEpisodeDeletionPolicy.canDelete(episode)) return false
         return save(current.copy(
             episodes = current.episodes.filterNot { it.id == episodeId }
         ))
