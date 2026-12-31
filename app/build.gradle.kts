@@ -58,6 +58,7 @@ android {
 }
 
 dependencies {
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")
 }
