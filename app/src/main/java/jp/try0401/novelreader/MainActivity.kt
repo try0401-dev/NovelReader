@@ -2863,13 +2863,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun parseSourceRubyRules(json: String): List<PronunciationRule> {
         return try {
             val array = JSONArray(json)
-            (0 until array.length()).mapNotNull { index ->
+            val parsed = (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val word = item.optString("word").trim()
                 val reading = item.optString("reading").trim()
                 if (word.isBlank() || reading.isBlank()) null
                 else PronunciationRule(word, reading)
-            }.distinctBy { it.word }
+            }
+            // 同じ表記に複数の読みがある場合、位置情報なしで一つに決めると誤表示になるため除外する。
+            parsed.groupBy { it.word }.values.mapNotNull { sameWordRules ->
+                val readings = sameWordRules.map { it.reading }.distinct()
+                if (readings.size == 1) sameWordRules.first() else null
+            }
         } catch (_: Exception) {
             emptyList()
         }
