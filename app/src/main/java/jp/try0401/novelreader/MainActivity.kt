@@ -252,7 +252,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                       const body = document.body;
                       const host = location.hostname;
                       const isNarou = host === "ncode.syosetu.com" || host === "novel18.syosetu.com";
-                      const isAozora = host.endsWith("aozora.gr.jp");
+                      const isAozora = host.endsWith("aozora.gr.jp") ||
+                        !!document.querySelector("#card, #bibliographical_information, .bibliographical_information");
 
                       // 小説家になろうの作品トップ（/nコード/）は本文ではなく話一覧として扱う。
                       if (isNarou) {
@@ -319,25 +320,41 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
 
                         const bodyParts = bodyNodes.map(node => {
-                          const clone = node.cloneNode(true);
-                          clone.querySelectorAll("script, style, rp").forEach(child => child.remove());
-                          clone.querySelectorAll("ruby").forEach(ruby => {
+                          const displayClone = node.cloneNode(true);
+                          displayClone.querySelectorAll("script, style, rp").forEach(child => child.remove());
+                          const display = (displayClone.innerText || displayClone.textContent || "").trim();
+
+                          const speechClone = node.cloneNode(true);
+                          speechClone.querySelectorAll("script, style, rp").forEach(child => child.remove());
+                          speechClone.querySelectorAll("ruby").forEach(ruby => {
                             const rt = ruby.querySelector("rt");
                             const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
                             ruby.replaceWith(document.createTextNode(reading));
                           });
-                          return (clone.innerText || clone.textContent || "").trim();
-                        }).filter(value => value.length > 0);
+                          const speech = (speechClone.innerText || speechClone.textContent || "").trim();
+                          return { display, speech };
+                        }).filter(part => part.display.length > 0);
 
                         if (bodyParts.length === 0) {
                           return JSON.stringify(["", "", "小説本文を見つけられませんでした。ページ形式が変更された可能性があります。"]);
                         }
-                        const parts = [];
-                        if (title) parts.push(title);
-                        if (author) parts.push("作者：" + author);
-                        parts.push(bodyParts.join("\n\n"));
-                        const novelOnlyText = parts.join("\n\n");
-                        return JSON.stringify([novelOnlyText, novelOnlyText, "小説家になろう：作品名・作者名・小説本文だけを抽出しました。"]);
+                        const displayParts = [];
+                        const speechParts = [];
+                        if (title) {
+                          displayParts.push(title);
+                          speechParts.push(title);
+                        }
+                        if (author) {
+                          displayParts.push("作者：" + author);
+                          speechParts.push("作者：" + author);
+                        }
+                        displayParts.push(bodyParts.map(part => part.display).join("\n\n"));
+                        speechParts.push(bodyParts.map(part => part.speech).join("\n\n"));
+                        return JSON.stringify([
+                          displayParts.join("\n\n"),
+                          speechParts.join("\n\n"),
+                          "小説家になろう：漢字の原文を表示用に保持し、ルビの読みを読み上げ用に分離しました。"
+                        ]);
                       }
 
 
@@ -372,21 +389,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (!siteBody) {
                           return JSON.stringify(["", "", siteLabel + "：小説本文の領域を特定できませんでした。ページ全体は読み上げません。"]);
                         }
-                        const siteClone = siteBody.cloneNode(true);
-                        siteClone.querySelectorAll("script, style, nav, button, .広告, .ad, .advertisement, rp").forEach(node => node.remove());
-                        siteClone.querySelectorAll("ruby").forEach(ruby => {
+                        const siteDisplayClone = siteBody.cloneNode(true);
+                        siteDisplayClone.querySelectorAll("script, style, nav, button, .広告, .ad, .advertisement, rp").forEach(node => node.remove());
+                        const siteDisplay = (siteDisplayClone.innerText || siteDisplayClone.textContent || "").trim();
+
+                        const siteSpeechClone = siteBody.cloneNode(true);
+                        siteSpeechClone.querySelectorAll("script, style, nav, button, .広告, .ad, .advertisement, rp").forEach(node => node.remove());
+                        siteSpeechClone.querySelectorAll("ruby").forEach(ruby => {
                           const rt = ruby.querySelector("rt");
                           const reading = rt ? (rt.innerText || rt.textContent || "").trim() : (ruby.textContent || "");
                           ruby.replaceWith(document.createTextNode(reading));
                         });
-                        const story = (siteClone.innerText || siteClone.textContent || "").trim();
-                        if (!story) return JSON.stringify(["", "", siteLabel + "：本文が空でした。"]);
-                        const pieces = [];
-                        if (siteTitle) pieces.push(siteTitle);
-                        if (siteAuthor) pieces.push("作者：" + siteAuthor);
-                        pieces.push(story);
-                        const resultText = pieces.join("\n\n");
-                        return JSON.stringify([resultText, resultText, siteLabel + "：作品名・作者名・本文を抽出しました。"]);
+                        const siteSpeech = (siteSpeechClone.innerText || siteSpeechClone.textContent || "").trim();
+                        if (!siteDisplay) return JSON.stringify(["", "", siteLabel + "：本文が空でした。"]);
+                        const displayPieces = [];
+                        const speechPieces = [];
+                        if (siteTitle) {
+                          displayPieces.push(siteTitle);
+                          speechPieces.push(siteTitle);
+                        }
+                        if (siteAuthor) {
+                          displayPieces.push("作者：" + siteAuthor);
+                          speechPieces.push("作者：" + siteAuthor);
+                        }
+                        displayPieces.push(siteDisplay);
+                        speechPieces.push(siteSpeech);
+                        return JSON.stringify([
+                          displayPieces.join("\n\n"),
+                          speechPieces.join("\n\n"),
+                          siteLabel + "：原文とルビ読みを分離して抽出しました。"
+                        ]);
                       }
 
                       // 未対応サイト向けの汎用抽出。
@@ -676,7 +708,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
                 result != TextToSpeech.LANG_NOT_SUPPORTED
             if (ttsReady) {
-                tts.setSpeechRate(speed)
+                speechEngine.setSpeechRate(speed)
                 statusText.text = "音声合成の準備ができました。本文を再生できます。"
             } else {
                 statusText.text = "日本語音声データがありません。端末のテキスト読み上げ設定を確認してください。"
@@ -787,7 +819,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             chunkOffset = 0
         }
         paused = false
-        tts.setSpeechRate(speed)
+        speechEngine.setSpeechRate(speed)
         speakCurrentChunk()
     }
 
@@ -846,7 +878,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun stopReading() {
         saveCurrentEpisodePosition()
         speechHandler.removeCallbacksAndMessages(null)
-        if (ttsReady) tts.stop()
+        if (ttsReady) speechEngine.stop()
         paused = false
         chunks = emptyList()
         chunkIndex = 0
@@ -2122,7 +2154,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         speechHandler.removeCallbacksAndMessages(null)
         if (::tts.isInitialized) {
-            tts.stop()
+            speechEngine.stop()
             speechEngine.shutdown()
         }
         if (::hiddenWebView.isInitialized) hiddenWebView.destroy()
