@@ -31,7 +31,10 @@ android {
     // Kuromoji の複数 JAR に同梱されている重複メタデータを除外する。
     packaging {
         resources {
-            excludes += "META-INF/CONTRIBUTORS.md"
+            excludes += setOf(
+                "META-INF/CONTRIBUTORS.md",
+                "META-INF/LICENSE.md"
+            )
         }
     }
 
