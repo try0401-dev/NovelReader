@@ -286,6 +286,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             title: title,
                             author: author,
                             url: location.origin + "/" + slug + "/",
+                            pageUrl: location.href,
+                            nextUrl: (() => {
+                              const links = Array.from(document.querySelectorAll("a[href]"));
+                              const next = links.find(a => (a.innerText || a.textContent || "").trim().includes("次へ"));
+                              if (!next) return "";
+                              const candidate = new URL(next.getAttribute("href"), location.href);
+                              return candidate.pathname === location.pathname ? candidate.href : "";
+                            })(),
                             episodes: episodes
                           };
                           return JSON.stringify(["", "", "小説家になろうの作品トップを認識しました。話一覧をシリーズとして登録します。", JSON.stringify(metadata)]);
@@ -520,20 +528,50 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (metadataJson.isNotBlank()) {
                             val metadata = JSONObject(metadataJson)
                             if (metadata.optString("type") == "narou_series") {
-                                val episodeArray = metadata.optJSONArray("episodes") ?: JSONArray()
-                                val importedEpisodes = (0 until episodeArray.length()).mapNotNull { index ->
-                                    val item = episodeArray.optJSONObject(index) ?: return@mapNotNull null
+                                val baseUrl = metadata.optString("url")
+                                val pageUrl = metadata.optString("pageUrl")
+                                var accumulated = pendingNarouSeriesMetadata
+                                if (accumulated == null || accumulated.optString("url") != baseUrl) {
+                                    accumulated = JSONObject(metadata.toString())
+                                    accumulated.put("episodes", JSONArray())
+                                    pendingNarouSeriesMetadata = accumulated
+                                    pendingNarouVisitedPages.clear()
+                                }
+                                if (pageUrl.isNotBlank()) pendingNarouVisitedPages.add(pageUrl)
+                                val allEpisodes = accumulated.optJSONArray("episodes") ?: JSONArray()
+                                val pageEpisodes = metadata.optJSONArray("episodes") ?: JSONArray()
+                                val knownUrls = (0 until allEpisodes.length()).mapNotNull { allEpisodes.optJSONObject(it)?.optString("url") }.toMutableSet()
+                                for (index in 0 until pageEpisodes.length()) {
+                                    val episode = pageEpisodes.optJSONObject(index) ?: continue
+                                    val episodeUrl = episode.optString("url")
+                                    if (episodeUrl.isNotBlank() && knownUrls.add(episodeUrl)) {
+                                        allEpisodes.put(episode)
+                                    }
+                                }
+                                accumulated.put("episodes", allEpisodes)
+
+                                val nextUrl = metadata.optString("nextUrl")
+                                if (nextUrl.isNotBlank() && nextUrl !in pendingNarouVisitedPages) {
+                                    statusText.text = "小説家になろうの話一覧を取得中… 現在${allEpisodes.length()}話"
+                                    view.loadUrl(nextUrl)
+                                    return@evaluateJavascript
+                                }
+
+                                val importedEpisodes = (0 until allEpisodes.length()).mapNotNull { index ->
+                                    val item = allEpisodes.optJSONObject(index) ?: return@mapNotNull null
                                     val episodeTitle = item.optString("title").trim()
                                     val episodeUrl = item.optString("url").trim()
                                     if (episodeTitle.isBlank() || episodeUrl.isBlank()) null
                                     else NovelEpisodeImport(item.optInt("number", index + 1), episodeTitle, episodeUrl)
                                 }
                                 val added = collectionStore().importNarouSeries(
-                                    metadata.optString("title"),
-                                    metadata.optString("author"),
-                                    metadata.optString("url"),
+                                    accumulated.optString("title"),
+                                    accumulated.optString("author"),
+                                    baseUrl,
                                     importedEpisodes
                                 )
+                                pendingNarouSeriesMetadata = null
+                                pendingNarouVisitedPages.clear()
                                 pendingEpisodeDownloadId = null
                                 statusText.text = when {
                                     added < 0 -> "作品情報を取得しましたが、シリーズ登録に失敗しました。"
@@ -618,6 +656,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun loadPage(episodeId: String? = null) {
         pendingEpisodeDownloadId = episodeId
+        if (episodeId == null) {
+            pendingNarouSeriesMetadata = null
+            pendingNarouVisitedPages.clear()
+        }
         val address = urlInput.text.toString().trim()
         if (!address.startsWith("https://") && !address.startsWith("http://")) {
             pendingEpisodeDownloadId = null
@@ -690,6 +732,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentStoryId: String? = null
     private var currentEpisodeId: String? = null
     private var pendingEpisodeDownloadId: String? = null
+    private var pendingNarouSeriesMetadata: JSONObject? = null
+    private val pendingNarouVisitedPages = mutableSetOf<String>()
 
     // 画面表示用の原文と、音声合成へ渡す文章を別々に扱う。
     // ルビなどの読み上げ用変換を行っても、表示用の原文は保持する。
