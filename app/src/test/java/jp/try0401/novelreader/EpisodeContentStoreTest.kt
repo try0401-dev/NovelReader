@@ -10,7 +10,7 @@ import org.junit.Test
 class EpisodeContentStoreTest {
     @Test
     fun savesAndRestoresDisplayAndSpeechTextSeparately() {
-        val directory = createTempDirectory("episode-content").toFile()
+        val directory = java.nio.file.Files.createTempDirectory("episode-content").toFile()
         try {
             val store = EpisodeContentStore(directory)
             val files = store.save("episode_1", "<ruby>主<rt>ぬし</rt></ruby>", "ぬし")
@@ -26,7 +26,7 @@ class EpisodeContentStoreTest {
 
     @Test
     fun overwritesExistingContentWithoutLeavingTemporaryFile() {
-        val directory = createTempDirectory("episode-content").toFile()
+        val directory = java.nio.file.Files.createTempDirectory("episode-content").toFile()
         try {
             val store = EpisodeContentStore(directory)
             store.save("e1", "old", "old speech")
@@ -42,7 +42,7 @@ class EpisodeContentStoreTest {
 
     @Test
     fun missingContentReturnsNullAndDeleteIsSafe() {
-        val directory = createTempDirectory("episode-content").toFile()
+        val directory = java.nio.file.Files.createTempDirectory("episode-content").toFile()
         try {
             val store = EpisodeContentStore(directory)
             assertNull(store.load("missing"))
@@ -54,6 +54,6 @@ class EpisodeContentStoreTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsBlankEpisodeId() {
-        EpisodeContentStore(createTempDirectory("episode-content").toFile()).load(" ")
+        EpisodeContentStore(java.nio.file.Files.createTempDirectory("episode-content").toFile()).load(" ")
     }
 }
