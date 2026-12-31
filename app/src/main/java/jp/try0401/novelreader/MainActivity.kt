@@ -113,6 +113,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             minLines = 12
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(0xFFFFFFFF.toInt())
+            // 本文欄内のスワイプを本文欄自身で処理し、
+            // 外側の画面スクロールとの操作競合を防ぐ。
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN,
+                    android.view.MotionEvent.ACTION_MOVE ->
+                        view.parent.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        view.parent.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
         }
         content.addView(novelInput, LinearLayout.LayoutParams(-1, dp(300)).apply {
             bottomMargin = dp(12)
