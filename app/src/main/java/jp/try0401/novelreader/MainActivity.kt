@@ -91,6 +91,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         updateLayoutDirectionButton()
         updatePlaybackButtons()
         setupWebView()
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    /**
+     * Receives a novel URL shared from a browser or opened through an HTTP(S) link.
+     * Only a URL is imported; arbitrary shared text is never placed into the novel body.
+     */
+    private fun handleIncomingShareIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val sharedText = when (incoming.action) {
+            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            Intent.ACTION_VIEW -> incoming.dataString.orEmpty()
+            else -> return
+        }
+        val urlPattern = Regex("""https?://[^\\s<>"']+""", RegexOption.IGNORE_CASE)
+        val sharedUrl = urlPattern.find(sharedText)?.value
+            ?.trimEnd('.', ',', ';', ')', ']', '}', '、', '。')
+            ?: return
+        if (!android.util.Patterns.WEB_URL.matcher(sharedUrl).matches()) return
+
+        urlInput.setText(sharedUrl)
+        statusText.text = "ブラウザから共有されたURLを受け取りました。ページを読み込みます…"
+        hiddenWebView.post { loadPage() }
     }
 
     private fun buildScreen() {
