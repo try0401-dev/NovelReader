@@ -82,6 +82,30 @@ class NovelCollectionValidatorTest {
     }
 
     @Test
+    fun rejectsBlankEpisodeTitle() {
+        val invalid = episode.copy(title = "  ")
+        assertNotNull(NovelCollectionValidator.validate(
+            NovelCollection(
+                series = listOf(series),
+                works = listOf(work),
+                episodes = listOf(invalid)
+            )
+        ))
+    }
+
+    @Test
+    fun rejectsNegativeReadingPosition() {
+        val invalid = episode.copy(lastChunkOffset = -1)
+        assertNotNull(NovelCollectionValidator.validate(
+            NovelCollection(
+                series = listOf(series),
+                works = listOf(work),
+                episodes = listOf(invalid)
+            )
+        ))
+    }
+
+    @Test
     fun gsonRoundTripPreservesHierarchyAndDownloadState() {
         val collection = NovelCollection(
             series = listOf(series),
