@@ -806,6 +806,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onDone(utteranceId: String?) {
                 runOnUiThread {
                     if (utteranceId == activeNovelUtteranceId && !paused && chunkIndex < chunks.size) {
+                        clearReadingHighlight()
                         chunkIndex++
                         chunkOffset = 0
                         saveCurrentStoryPosition()
@@ -910,6 +911,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         if (chunkIndex >= chunks.size) {
+            clearReadingHighlight()
             statusText.text = "読み上げが終了しました。"
             paused = false
             chunkOffset = 0
@@ -1006,13 +1008,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val chunk = chunks[chunkIndex]
         val current = chunkOffset.coerceIn(0, chunk.length)
+        val boundaries = charArrayOf('。', '！', '？', '!', '?', '\n')
+        if (direction < 0 && current == 0 && chunkIndex > 0) {
+            val previousIndex = chunkIndex - 1
+            val previous = chunks[previousIndex]
+            val lastBoundary = previous.lastIndexOfAny(boundaries)
+            val sentenceStart = if (lastBoundary >= 0) {
+                previous.lastIndexOfAny(boundaries, (lastBoundary - 1).coerceAtLeast(0)).let {
+                    if (it >= 0) it + 1 else 0
+                }
+            } else 0
+            moveToSpeechPosition(previousIndex, sentenceStart)
+            return
+        }
+        if (direction > 0 && current >= chunk.length && chunkIndex < chunks.lastIndex) {
+            moveToSpeechPosition(chunkIndex + 1, 0)
+            return
+        }
         val target = if (direction > 0) {
             val minimum = (current + 160).coerceAtMost(chunk.length)
-            val boundary = chunk.indexOfAny(charArrayOf('。', '！', '？', '!', '?', '\n'), minimum)
+            val boundary = chunk.indexOfAny(boundaries, minimum)
             if (boundary >= 0) boundary + 1 else minimum
         } else {
             val maximum = (current - 160).coerceAtLeast(0)
-            val boundary = chunk.lastIndexOfAny(charArrayOf('。', '！', '？', '!', '?', '\n'), maximum)
+            val boundary = chunk.lastIndexOfAny(boundaries, maximum)
             if (boundary >= 0) boundary + 1 else maximum
         }
         moveToSpeechPosition(chunkIndex, target)
@@ -1038,8 +1057,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val before = (chunkOffset - 1).coerceAtLeast(0)
             val boundary = chunk.lastIndexOfAny(boundaryChars, before)
             if (boundary >= 0) moveToSpeechPosition(chunkIndex, boundary + 1)
-            else if (chunkIndex > 0) moveToSpeechPosition(chunkIndex - 1, chunks[chunkIndex - 1].length)
-            else moveToSpeechPosition(0, 0)
+            else if (chunkIndex > 0) {
+                val previousIndex = chunkIndex - 1
+                val previous = chunks[previousIndex]
+                val lastBoundary = previous.lastIndexOfAny(boundaryChars)
+                val sentenceStart = if (lastBoundary >= 0) {
+                    previous.lastIndexOfAny(boundaryChars, (lastBoundary - 1).coerceAtLeast(0)).let {
+                        if (it >= 0) it + 1 else 0
+                    }
+                } else 0
+                moveToSpeechPosition(previousIndex, sentenceStart)
+            } else moveToSpeechPosition(0, 0)
         }
     }
 
