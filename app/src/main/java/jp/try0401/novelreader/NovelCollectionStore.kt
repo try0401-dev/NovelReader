@@ -166,6 +166,14 @@ class NovelCollectionStore(context: Context) {
     }
 
     @Synchronized
+    fun updateWork(work: NovelWork): Boolean {
+        val current = load()
+        if (current.works.none { it.id == work.id }) return false
+        val updated = current.works.map { if (it.id == work.id) work else it }
+        return save(current.copy(works = updated))
+    }
+
+    @Synchronized
     fun updateEpisode(episode: NovelEpisode): Boolean {
         val current = load()
         if (current.episodes.none { it.id == episode.id }) return false
