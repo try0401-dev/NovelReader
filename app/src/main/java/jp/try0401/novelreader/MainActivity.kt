@@ -162,6 +162,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             visibility = View.GONE
             settings.javaScriptEnabled = true
             setBackgroundColor(0xFFFFFFFF.toInt())
+            isLongClickable = false
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN,
+                    android.view.MotionEvent.ACTION_MOVE ->
+                        view.parent.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        view.parent.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
         }
         content.addView(readerWebView, LinearLayout.LayoutParams(-1, dp(300)).apply {
             bottomMargin = dp(12)
@@ -1174,23 +1186,52 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             novelInput.visibility = View.GONE
             readerWebView.visibility = View.VISIBLE
             val document = currentTextDocument().displayText
-            val escaped = android.text.Html.escapeHtml(document)
-            val rules = LinkedHashMap<String, String>()
-            sourceRubyRules.forEach { rules[it.word] = it.reading }
-            val workId = currentDictionaryWorkId()
-            loadPronunciationEntries().filter { it.workId == null }.forEach { rules[it.word] = it.reading }
-            if (workId != null) {
-                loadPronunciationEntries().filter { it.workId == workId }.forEach { rules[it.word] = it.reading }
-            }
-            var displayHtml = escaped
-            if (rubyDisplayEnabled && rules.isNotEmpty()) {
-                val words = rules.keys.sortedByDescending { it.length }
-                val pattern = Regex(words.joinToString("|") { Regex.escape(android.text.Html.escapeHtml(it)) })
-                val readings = rules.mapKeys { android.text.Html.escapeHtml(it.key) }
-                displayHtml = pattern.replace(displayHtml) { match ->
-                    val reading = android.text.Html.escapeHtml(readings[match.value].orEmpty())
-                    "<ruby>${match.value}<rt>${reading}</rt></ruby>"
+            var displayHtml = android.text.Html.escapeHtml(document)
+            if (rubyDisplayEnabled && document.isNotEmpty()) {
+                data class DisplayRuby(val start: Int, val end: Int, val reading: String)
+                val ranges = mutableListOf<DisplayRuby>()
+                val occupied = BooleanArray(document.length)
+                val rules = LinkedHashMap<String, String>()
+                sourceRubyRules.forEach { rules[it.word] = it.reading }
+                val workId = currentDictionaryWorkId()
+                val entries = loadPronunciationEntries()
+                entries.filter { it.workId == null }.forEach { rules[it.word] = it.reading }
+                if (workId != null) {
+                    entries.filter { it.workId == workId }.forEach { rules[it.word] = it.reading }
                 }
+                // 原文ルビ・辞書ルビを先に確保し、Kuromojiの推測ルビは重ならない範囲だけ追加する。
+                for ((word, reading) in rules.entries.sortedByDescending { it.key.length }) {
+                    if (word.isBlank() || reading.isBlank()) continue
+                    for (match in Regex(Regex.escape(word)).findAll(document)) {
+                        val start = match.range.first
+                        val end = match.range.last + 1
+                        if ((start until end).any { occupied[it] }) continue
+                        (start until end).forEach { occupied[it] = true }
+                        ranges.add(DisplayRuby(start, end, reading))
+                    }
+                }
+                for (annotation in autoRubyAnnotations) {
+                    if (annotation.start < 0 || annotation.end > document.length ||
+                        annotation.start >= annotation.end ||
+                        (annotation.start until annotation.end).any { occupied[it] }) continue
+                    if (document.substring(annotation.start, annotation.end) != annotation.word) continue
+                    (annotation.start until annotation.end).forEach { occupied[it] = true }
+                    ranges.add(DisplayRuby(annotation.start, annotation.end, annotation.reading))
+                }
+                val html = StringBuilder()
+                var cursor = 0
+                for (ruby in ranges.sortedBy { it.start }) {
+                    if (ruby.start < cursor) continue
+                    html.append(android.text.Html.escapeHtml(document.substring(cursor, ruby.start)))
+                    html.append("<ruby>")
+                    html.append(android.text.Html.escapeHtml(document.substring(ruby.start, ruby.end)))
+                    html.append("<rt>")
+                    html.append(android.text.Html.escapeHtml(ruby.reading))
+                    html.append("</rt></ruby>")
+                    cursor = ruby.end
+                }
+                html.append(android.text.Html.escapeHtml(document.substring(cursor)))
+                displayHtml = html.toString()
             }
             val writingMode = if (verticalWritingEnabled) "vertical-rl" else "horizontal-tb"
             val cssFontFamily = if (fontFamilyName == "default") "sans-serif" else fontFamilyName
