@@ -147,11 +147,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 speechTextOverride = null
+                sourceRubyRules = emptyList()
                 currentStoryId = null
                 currentEpisodeId = null
                 prefs.edit().remove("current_story_id").remove("current_episode_id").apply()
             }
-            override fun afterTextChanged(s: Editable?) {}
+            override fun afterTextChanged(s: Editable?) {
+                novelInput.post { applyRubyAnnotations() }
+            }
         })
 
         content.addView(sectionLabel("読み上げ"))
