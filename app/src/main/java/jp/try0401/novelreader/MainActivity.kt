@@ -766,8 +766,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSaveStoryDialog() {
-        val storyText = currentTextDocument().speechText.trim()
-        if (storyText.isBlank()) {
+        val document = currentTextDocument()
+        val displayText = document.displayText.trim()
+        val speechText = document.speechText.trim()
+        if (displayText.isBlank()) {
             statusText.text = "保存する本文がありません。"
             return
         }
@@ -802,7 +804,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
                     val id = "story_${System.currentTimeMillis()}"
                     val textFile = java.io.File(directory, "$id.txt")
-                    textFile.writeText(storyText, Charsets.UTF_8)
+                    textFile.writeText(displayText, Charsets.UTF_8)
+                    val speechFile = if (speechText != displayText) {
+                        java.io.File(directory, "$id-speech.txt").apply {
+                            writeText(speechText, Charsets.UTF_8)
+                        }
+                    } else null
 
                     val records = loadStoryRecords()
                     records.put(JSONObject().apply {
@@ -812,6 +819,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         put("sourceUrl", urlInput.text.toString().trim())
                         put("savedAt", System.currentTimeMillis())
                         put("fileName", textFile.name)
+                        if (speechFile != null) put("speechFileName", speechFile.name)
                         put("lastChunkIndex", 0)
                         put("lastChunkOffset", 0)
                         put("lastReadAt", 0L)
@@ -927,6 +935,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     )
                     if (file.exists() && !file.delete()) {
                         throw IllegalStateException("本文ファイルを削除できません")
+                    }
+                    val speechFileName = item.optString("speechFileName")
+                    if (speechFileName.isNotBlank()) {
+                        val speechFile = java.io.File(java.io.File(filesDir, "novels"), speechFileName)
+                        if (speechFile.exists() && !speechFile.delete()) {
+                            throw IllegalStateException("読み上げ用ファイルを削除できません")
+                        }
                     }
                     val updated = JSONArray()
                     for (i in 0 until records.length()) {
@@ -1080,7 +1095,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (!file.isFile) throw IllegalStateException("保存ファイルがありません")
             stopReading()
             novelInput.setText(file.readText(Charsets.UTF_8))
-            speechTextOverride = null
+            val speechFileName = item.optString("speechFileName").takeIf { it.isNotBlank() }
+            val speechFile = speechFileName?.let {
+                java.io.File(java.io.File(filesDir, "novels"), it)
+            }
+            speechTextOverride = speechFile?.takeIf { it.isFile }
+                ?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
             urlInput.setText(item.optString("sourceUrl"))
             currentStoryId = item.optString("id").takeIf { it.isNotBlank() }
             prefs.edit().putString("current_story_id", currentStoryId).apply()
