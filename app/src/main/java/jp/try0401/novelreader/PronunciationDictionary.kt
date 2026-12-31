@@ -1,7 +1,8 @@
 package jp.try0401.novelreader
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.google.gson.Gson
+import com.google.gson.JsonNull
+import com.google.gson.JsonParser
 
 /** 読み辞書の1規則。workId が null の規則は共通辞書として扱う。 */
 data class PronunciationRule(
@@ -15,38 +16,39 @@ data class PronunciationRule(
  * 旧形式（word / reading のみ）の保存データは共通辞書として読み込む。
  */
 object PronunciationDictionary {
+    private val gson = Gson()
+
     fun decode(json: String?): List<PronunciationRule> {
-        val array = try {
-            JSONArray(json ?: "[]")
+        return try {
+            val array = JsonParser.parseString(json ?: "[]").asJsonArray
+            array.mapNotNull { element ->
+                if (!element.isJsonObject) return@mapNotNull null
+                val item = element.asJsonObject
+                val word = item.get("word")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                val reading = item.get("reading")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                if (word.isBlank() || reading.isBlank()) return@mapNotNull null
+                val workId = item.get("workId")
+                    ?.takeIf { !it.isJsonNull && it.isJsonPrimitive }
+                    ?.asString
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+                PronunciationRule(word, reading, workId)
+            }
         } catch (_: Exception) {
-            JSONArray()
-        }
-        return (0 until array.length()).mapNotNull { index ->
-            val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val word = item.optString("word").trim()
-            val reading = item.optString("reading").trim()
-            if (word.isBlank() || reading.isBlank()) return@mapNotNull null
-            PronunciationRule(
-                word = word,
-                reading = reading,
-                workId = item.optString("workId").takeIf { it.isNotBlank() && it != "null" }
-            )
+            emptyList()
         }
     }
 
     fun encode(entries: List<PronunciationRule>): String {
-        val array = JSONArray()
-        entries.forEach { entry ->
-            if (entry.word.isNotBlank() && entry.reading.isNotBlank()) {
-                array.put(JSONObject().apply {
-                    put("word", entry.word)
-                    put("reading", entry.reading)
-                    if (entry.workId == null) put("workId", JSONObject.NULL)
-                    else put("workId", entry.workId)
-                })
+        val array = entries
+            .filter { it.word.isNotBlank() && it.reading.isNotBlank() }
+            .map { entry ->
+                com.google.gson.JsonObject().apply {
+                    addProperty("word", entry.word)
+                    addProperty("reading", entry.reading)
+                    add("workId", entry.workId?.let { com.google.gson.JsonPrimitive(it) } ?: JsonNull.INSTANCE)
+                }
             }
-        }
-        return array.toString()
+        return gson.toJson(array)
     }
 
     /**
