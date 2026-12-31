@@ -583,24 +583,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 statusText.text = extracted.optString(2)
                             }
                         } else if (pageText.isNotBlank()) {
-                            novelInput.setText(pageText)
-                            speechTextOverride = readingText.takeIf { it.isNotBlank() }
-                            statusText.text = extracted.optString(2).ifBlank { "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。" }
-                            saveSettings()
-                            val pendingId = pendingEpisodeDownloadId
-                            pendingEpisodeDownloadId = null
-                            if (pendingId != null) {
-                                val episode = collectionStore().load().episodes.firstOrNull { it.id == pendingId }
-                                if (episode != null) saveCurrentTextToEpisode(episode)
-                                else statusText.text = "本文は取得しましたが、対象エピソードが見つかりません。"
+                            if (batchDownloadActive && batchCurrentEpisodeId != null) {
+                                handleBatchEpisodePage(pageText, readingText)
+                            } else {
+                                novelInput.setText(pageText)
+                                speechTextOverride = readingText.takeIf { it.isNotBlank() }
+                                statusText.text = extracted.optString(2).ifBlank { "ページ本文を読み込みました。ルビは読み上げ用の読み仮名に置き換えてあります。" }
+                                saveSettings()
+                                val pendingId = pendingEpisodeDownloadId
+                                pendingEpisodeDownloadId = null
+                                if (pendingId != null) {
+                                    val episode = collectionStore().load().episodes.firstOrNull { it.id == pendingId }
+                                    if (episode != null) saveCurrentTextToEpisode(episode)
+                                    else statusText.text = "本文は取得しましたが、対象エピソードが見つかりません。"
+                                }
                             }
                         } else {
                             pendingEpisodeDownloadId = null
-                            statusText.text = "本文を取得できませんでした。このサイトは読み込みに対応していない可能性があります。"
+                            if (batchDownloadActive) finishBatchEpisode(false)
+                            else statusText.text = "本文を取得できませんでした。このサイトは読み込みに対応していない可能性があります。"
                         }
                     } catch (_: Exception) {
                         pendingEpisodeDownloadId = null
-                        statusText.text = "本文の取得に失敗しました。本文を手動で貼り付けてください。"
+                        if (batchDownloadActive) finishBatchEpisode(false)
+                        else statusText.text = "本文の取得に失敗しました。本文を手動で貼り付けてください。"
                     }
                 }
             }
@@ -733,6 +739,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentStoryId: String? = null
     private var currentEpisodeId: String? = null
     private var pendingEpisodeDownloadId: String? = null
+    private val batchEpisodeQueue = mutableListOf<String>()
+    private var batchCurrentEpisodeId: String? = null
+    private var batchTargetCharacters: Int = 0
+    private var batchAccumulatedCharacters: Int = 0
+    private var batchWorkTitle: String = ""
+    private var batchWorkAuthor: String = ""
+    private var batchDownloadActive: Boolean = false
     private var pendingNarouSeriesMetadata: JSONObject? = null
     private val pendingNarouVisitedPages = mutableSetOf<String>()
 
@@ -1490,11 +1503,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setItems(labels.toTypedArray()) { _, which ->
                 if (which < episodes.size) showEpisodeDetailsDialog(episodes[which])
             }
-            .setPositiveButton("エピソードを追加") { _, _ ->
+            .setPositiveButton("本文をまとめて保存") {
+                showBatchDownloadDialog(workId)
+            }
+            .setNeutralButton("エピソードを追加") { _, _ ->
                 promptCreateEpisode(workId)
             }
-            .setNeutralButton("本棚を変更") { _, _ ->
-                promptChooseShelfForWork(workId)
+            .setNegativeButton("戻る") { _, _ ->
+                if (work.seriesId != null) showSeriesWorksDialog(work.seriesId)
+                else showNovelCollectionsDialog()
             }
             .setNegativeButton("戻る") { _, _ ->
                 if (work.seriesId != null) showSeriesWorksDialog(work.seriesId)
@@ -1559,6 +1576,179 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             .show()
+    }
+
+    private fun showBatchDownloadDialog(workId: String) {
+        val collection = collectionStore().load()
+        val work = collection.works.firstOrNull { it.id == workId } ?: return
+        val episodes = collection.episodes.filter { it.workId == workId }.sortedBy { it.orderIndex }
+        if (episodes.isEmpty()) {
+            statusText.text = "保存できるエピソードがありません。"
+            return
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+        }
+        val help = TextView(this).apply {
+            text = "保存する話を選択してください。文字数を指定した場合、合計が指定値に達するまで話を追加し、超過した話も最後まで保存します。0なら選択した話をすべて保存します。"
+            textSize = 13f
+        }
+        panel.addView(help, marginParams(bottom = 8))
+        val characterLimit = EditText(this).apply {
+            hint = "合計文字数（例：10000、0＝全話）"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("10000")
+        }
+        panel.addView(characterLimit, marginParams(bottom = 8))
+        val checks = episodes.map { episode ->
+            CheckBox(this).apply {
+                val state = when (episode.downloadState) {
+                    EpisodeDownloadState.DOWNLOADED -> "保存済み"
+                    EpisodeDownloadState.DOWNLOADING -> "取得中"
+                    EpisodeDownloadState.FAILED -> "失敗"
+                    EpisodeDownloadState.NOT_DOWNLOADED -> "未保存"
+                }
+                text = "${episode.orderIndex + 1}. ${episode.title}（${state}）"
+                isChecked = episode.downloadState != EpisodeDownloadState.DOWNLOADED &&
+                    episode.downloadState != EpisodeDownloadState.DOWNLOADING
+                isEnabled = episode.downloadState != EpisodeDownloadState.DOWNLOADING
+            }
+        }
+        val checkAll = Button(this).apply {
+            text = "未保存・失敗の話をすべて選択"
+            setOnClickListener {
+                checks.forEach { if (it.isEnabled) it.isChecked = true }
+            }
+        }
+        panel.addView(checkAll, marginParams(bottom = 4))
+        checks.forEach { panel.addView(it) }
+        val scroll = ScrollView(this).apply {
+            addView(panel)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("本文をまとめて保存")
+            .setView(scroll)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("取得開始") { _, _ ->
+                val selected = episodes.filterIndexed { index, _ -> checks[index].isChecked }
+                val limit = characterLimit.text.toString().toIntOrNull()
+                if (selected.isEmpty()) {
+                    statusText.text = "保存する話を選択してください。"
+                } else if (limit == null || limit < 0) {
+                    statusText.text = "合計文字数は0以上の整数で指定してください。"
+                } else {
+                    startBatchDownload(work, selected, limit)
+                }
+            }
+            .show()
+    }
+
+    private fun startBatchDownload(work: NovelWork, selected: List<NovelEpisode>, targetCharacters: Int) {
+        if (batchDownloadActive) {
+            statusText.text = "別の一括取得が進行中です。"
+            return
+        }
+        batchEpisodeQueue.clear()
+        batchEpisodeQueue.addAll(selected.sortedBy { it.orderIndex }.map { it.id })
+        batchTargetCharacters = targetCharacters
+        batchAccumulatedCharacters = 0
+        batchWorkTitle = work.title
+        batchWorkAuthor = work.author
+        batchDownloadActive = true
+        downloadNextBatchEpisode()
+    }
+
+    private fun downloadNextBatchEpisode() {
+        if (!batchDownloadActive) return
+        if (batchEpisodeQueue.isEmpty() ||
+            (batchTargetCharacters > 0 && batchAccumulatedCharacters >= batchTargetCharacters)
+        ) {
+            batchDownloadActive = false
+            batchCurrentEpisodeId = null
+            statusText.text = "一括保存が完了しました。取得文字数：${batchAccumulatedCharacters}文字"
+            return
+        }
+        val id = batchEpisodeQueue.removeAt(0)
+        val episode = collectionStore().load().episodes.firstOrNull { it.id == id }
+        if (episode == null || episode.url.isBlank()) {
+            statusText.text = "URLがない話をスキップしました。"
+            downloadNextBatchEpisode()
+            return
+        }
+        batchCurrentEpisodeId = id
+        collectionStore().updateEpisode(episode.copy(downloadState = EpisodeDownloadState.DOWNLOADING))
+        statusText.text = "本文を取得中：第${episode.orderIndex + 1}話（累計${batchAccumulatedCharacters}文字）"
+        urlInput.setText(episode.url)
+        loadPage()
+    }
+
+    private fun handleBatchEpisodePage(pageText: String, readingText: String) {
+        val id = batchCurrentEpisodeId ?: return
+        val episode = collectionStore().load().episodes.firstOrNull { it.id == id }
+        if (episode == null) {
+            finishBatchEpisode(false)
+            return
+        }
+        // なろうの各話ページでは先頭に作品名・作者名が含まれるため、本文と分離する。
+        fun stripHeader(value: String): String {
+            val lines = value.trim().lines().toMutableList()
+            if (lines.isNotEmpty() && lines.first().trim() == batchWorkTitle.trim()) lines.removeAt(0)
+            while (lines.isNotEmpty() && lines.first().isBlank()) lines.removeAt(0)
+            if (lines.isNotEmpty() && lines.first().trim().startsWith("作者：")) lines.removeAt(0)
+            while (lines.isNotEmpty() && lines.first().isBlank()) lines.removeAt(0)
+            return lines.joinToString("\n").trim()
+        }
+        val bodyDisplay = stripHeader(pageText)
+        val bodySpeech = stripHeader(readingText.ifBlank { pageText })
+        if (bodyDisplay.isBlank()) {
+            finishBatchEpisode(false)
+            return
+        }
+        val displayText = bodyDisplay
+        val speechText = if (episode.orderIndex == 0) {
+            listOf(batchWorkTitle, batchWorkAuthor.takeIf { it.isNotBlank() }?.let { "作者：$it" }, bodySpeech)
+                .filterNotNull().filter { it.isNotBlank() }.joinToString("\n\n")
+        } else bodySpeech
+        try {
+            val files = episodeContentStore().save(episode.id, displayText, speechText)
+            val updated = episode.copy(
+                downloadState = EpisodeDownloadState.DOWNLOADED,
+                fileName = files.fileName,
+                characterCount = displayText.length,
+                lastChunkIndex = 0,
+                lastChunkOffset = 0,
+                lastReadAt = 0L
+            )
+            if (!collectionStore().updateEpisode(updated)) {
+                episodeContentStore().delete(episode.id)
+                finishBatchEpisode(false)
+                return
+            }
+            batchAccumulatedCharacters += displayText.length
+            novelInput.setText(displayText)
+            speechTextOverride = speechText.takeIf { it != displayText }
+            currentEpisodeId = episode.id
+            saveSettings()
+            finishBatchEpisode(true)
+        } catch (_: Exception) {
+            finishBatchEpisode(false)
+        }
+    }
+
+    private fun finishBatchEpisode(success: Boolean) {
+        val id = batchCurrentEpisodeId
+        if (id != null && !success) {
+            val episode = collectionStore().load().episodes.firstOrNull { it.id == id }
+            if (episode != null) {
+                collectionStore().updateEpisode(episode.copy(downloadState = EpisodeDownloadState.FAILED))
+            }
+        }
+        batchCurrentEpisodeId = null
+        if (batchDownloadActive) {
+            if (success) statusText.text = "話を保存しました。累計${batchAccumulatedCharacters}文字"
+            downloadNextBatchEpisode()
+        }
     }
 
     private fun showEpisodeDetailsDialog(episode: NovelEpisode) {
