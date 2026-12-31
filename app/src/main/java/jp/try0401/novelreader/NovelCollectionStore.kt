@@ -89,6 +89,80 @@ class NovelCollectionStore(context: Context) {
         return if (save(current.copy(episodes = current.episodes + episode))) episode else null
     }
 
+    /**
+     * Imports a Narou work and its episode index in one atomic collection save.
+     * Re-importing the same work URL adds only episode URLs that are not present yet.
+     * Returns the number of newly added episodes, or -1 when validation/save fails.
+     */
+    @Synchronized
+    fun importNarouSeries(
+        title: String,
+        author: String,
+        sourceUrl: String,
+        episodes: List<NovelEpisodeImport>
+    ): Int {
+        val cleanTitle = title.trim()
+        val baseUrl = sourceUrl.trim().trimEnd('/') + "/"
+        val cleanEpisodes = episodes.map {
+            NovelEpisodeImport(it.title.trim(), it.url.trim())
+        }.filter { it.title.isNotBlank() && it.url.startsWith("http") }
+        if (cleanTitle.isBlank() || baseUrl == "/" || cleanEpisodes.isEmpty()) return -1
+
+        val current = load()
+        val existingWork = current.works.firstOrNull {
+            it.sourceUrl.trim().trimEnd('/') + "/" == baseUrl
+        }
+        val series: NovelSeries
+        val work: NovelWork
+        var updatedSeries = current.series
+        var updatedWorks = current.works
+
+        if (existingWork != null) {
+            work = existingWork
+            val existingSeries = current.series.firstOrNull { it.id == existingWork.seriesId }
+            if (existingSeries != null) {
+                series = existingSeries
+            } else {
+                series = NovelSeries(id = newId("series"), title = cleanTitle, author = author.trim())
+                updatedSeries = updatedSeries + series
+                work = existingWork.copy(seriesId = series.id, title = cleanTitle,
+                    author = author.trim().ifBlank { existingWork.author })
+                updatedWorks = updatedWorks.map { if (it.id == existingWork.id) work else it }
+            }
+        } else {
+            series = NovelSeries(id = newId("series"), title = cleanTitle, author = author.trim())
+            work = NovelWork(
+                id = newId("work"),
+                seriesId = series.id,
+                title = cleanTitle,
+                author = author.trim(),
+                sourceUrl = baseUrl
+            )
+            updatedSeries = updatedSeries + series
+            updatedWorks = updatedWorks + work
+        }
+
+        val existingUrls = current.episodes.filter { it.workId == work.id }.map { it.url }.toSet()
+        var nextOrder = (current.episodes.filter { it.workId == work.id }
+            .maxOfOrNull { it.orderIndex } ?: -1) + 1
+        val additions = cleanEpisodes.distinctBy { it.url }.filter { it.url !in existingUrls }
+            .map { item ->
+                NovelEpisode(
+                    id = newId("episode"),
+                    workId = work.id,
+                    title = item.title,
+                    url = item.url,
+                    orderIndex = nextOrder++
+                )
+            }
+        val updated = current.copy(
+            series = updatedSeries,
+            works = updatedWorks,
+            episodes = current.episodes + additions
+        )
+        return if (save(updated)) additions.size else -1
+    }
+
     @Synchronized
     fun updateEpisode(episode: NovelEpisode): Boolean {
         val current = load()
