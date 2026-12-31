@@ -2763,16 +2763,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun showDictionaryDialog() {
         val entries = loadPronunciationEntries()
-        val labels = entries.map { entry ->
-            val scope = if (entry.workId == null) "共通" else "作品別"
+        val currentWorkId = currentDictionaryWorkId()
+        val visibleEntries = entries.withIndex().filter { (_, entry) ->
+            entry.workId == null || (currentWorkId != null && entry.workId == currentWorkId)
+        }
+        val labels = visibleEntries.map { (_, entry) ->
+            val scope = if (entry.workId == null) "共通" else "この作品"
             "${entry.word} → ${entry.reading}（${scope}）"
         }.toTypedArray()
-        val currentWork = currentDictionaryWorkId()?.let { id ->
+        val currentWork = currentWorkId?.let { id ->
             collectionStore().load().works.firstOrNull { it.id == id }
         }
         val title = currentWork?.let { "読み辞書：${it.title}" } ?: "読み辞書：共通"
         AlertDialog.Builder(this).setTitle(title)
-            .setItems(labels) { _, which -> showDictionaryEntryOptions(which) }
+            .setItems(labels) { _, which ->
+                visibleEntries.getOrNull(which)?.let { showDictionaryEntryOptions(it.index) }
+            }
             .setPositiveButton("単語を登録") { _, _ -> promptDictionaryEntry(null) }
             .setNegativeButton("閉じる", null).show()
     }
