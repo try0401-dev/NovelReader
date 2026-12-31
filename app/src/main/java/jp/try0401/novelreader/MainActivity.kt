@@ -200,6 +200,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { showBookshelfDialog() }
         }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
+            text = "シリーズ・作品・エピソード管理"
+            setOnClickListener { showNovelCollectionsDialog() }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
             text = "読み辞書を管理"
             setOnClickListener { showDictionaryDialog() }
         }, marginParams(bottom = 8))
@@ -970,6 +974,225 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             statusText.text = "「${item.optString("title")}」を開きました。再開ボタンで前回の続きから読めます。"
             saveSettings()
         } catch (_: Exception) { statusText.text = "保存した小説を開けませんでした。" }
+    }
+
+
+    // シリーズ → 作品 → エピソードの階層を管理する画面。
+    // 既存の保存済み小説・本棚データとは分離して保存する。
+    private fun collectionStore() = NovelCollectionStore(this)
+
+    private fun showNovelCollectionsDialog() {
+        val collection = collectionStore().load()
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        collection.series.forEach { series ->
+            val workCount = collection.works.count { it.seriesId == series.id }
+            labels.add("シリーズ：${series.title}（作品 ${workCount} 件）")
+            actions.add { showSeriesWorksDialog(series.id) }
+        }
+        collection.works.filter { it.seriesId == null }.forEach { work ->
+            val episodeCount = collection.episodes.count { it.workId == work.id }
+            labels.add("未分類作品：${work.title}（エピソード ${episodeCount} 件）")
+            actions.add { showWorkEpisodesDialog(work.id) }
+        }
+        if (labels.isEmpty()) labels.add("まだ登録されていません")
+        AlertDialog.Builder(this)
+            .setTitle("シリーズ・作品管理")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (actions.isNotEmpty() && which < actions.size) actions[which]()
+            }
+            .setPositiveButton("シリーズを作成") { _, _ -> promptCreateSeries() }
+            .setNeutralButton("作品を追加") { _, _ -> promptCreateWork(null) }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun promptCreateSeries() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val title = EditText(this).apply { hint = "シリーズ名（必須）" }
+        val author = EditText(this).apply { hint = "作者名（任意）" }
+        panel.addView(title)
+        panel.addView(author)
+        AlertDialog.Builder(this)
+            .setTitle("シリーズを作成")
+            .setView(panel)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("作成") { _, _ ->
+                val created = collectionStore().createSeries(
+                    title.text.toString(),
+                    author.text.toString()
+                )
+                statusText.text = if (created != null) {
+                    "シリーズ「${created.title}」を作成しました。"
+                } else {
+                    "シリーズ名を入力してください。"
+                }
+            }
+            .show()
+    }
+
+    private fun showSeriesWorksDialog(seriesId: String) {
+        val store = collectionStore()
+        val collection = store.load()
+        val series = collection.series.firstOrNull { it.id == seriesId } ?: return
+        val works = collection.works.filter { it.seriesId == seriesId }
+        val labels = works.map { work ->
+            val count = collection.episodes.count { it.workId == work.id }
+            "${work.title}（エピソード ${count} 件）"
+        }.toMutableList()
+        if (labels.isEmpty()) labels.add("作品はまだ登録されていません")
+        AlertDialog.Builder(this)
+            .setTitle("シリーズ：${series.title}")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which < works.size) showWorkEpisodesDialog(works[which].id)
+            }
+            .setPositiveButton("このシリーズに作品を追加") { _, _ ->
+                promptCreateWork(seriesId)
+            }
+            .setNeutralButton("シリーズを削除") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("シリーズを削除しますか？")
+                    .setMessage("シリーズの分類だけを削除します。作品とエピソードは残り、未分類に移動します。")
+                    .setNegativeButton("キャンセル", null)
+                    .setPositiveButton("削除") { _, _ ->
+                        if (store.deleteSeries(seriesId)) {
+                            statusText.text = "シリーズを削除し、作品を未分類に移動しました。"
+                        } else {
+                            statusText.text = "シリーズを削除できませんでした。"
+                        }
+                    }.show()
+            }
+            .setNegativeButton("戻る") { _, _ -> showNovelCollectionsDialog() }
+            .show()
+    }
+
+    private fun promptCreateWork(seriesId: String?) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val title = EditText(this).apply { hint = "作品名（必須）" }
+        val author = EditText(this).apply { hint = "作者名（任意）" }
+        val url = EditText(this).apply {
+            hint = "作品ページのURL（任意）"
+            maxLines = 2
+        }
+        panel.addView(title)
+        panel.addView(author)
+        panel.addView(url)
+        AlertDialog.Builder(this)
+            .setTitle("作品を追加")
+            .setMessage("作品はシリーズにまとめることも、未分類で登録することもできます。")
+            .setView(panel)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("追加") { _, _ ->
+                val created = collectionStore().createWork(
+                    title.text.toString(),
+                    author.text.toString(),
+                    url.text.toString(),
+                    seriesId
+                )
+                statusText.text = if (created != null) {
+                    "作品「${created.title}」を登録しました。"
+                } else {
+                    "作品名を入力してください。"
+                }
+            }
+            .show()
+    }
+
+    private fun showWorkEpisodesDialog(workId: String) {
+        val collection = collectionStore().load()
+        val work = collection.works.firstOrNull { it.id == workId } ?: return
+        val episodes = collection.episodes
+            .filter { it.workId == workId }
+            .sortedBy { it.orderIndex }
+        val labels = episodes.map { episode ->
+            val state = when (episode.downloadState) {
+                EpisodeDownloadState.DOWNLOADED -> "保存済み"
+                EpisodeDownloadState.DOWNLOADING -> "ダウンロード中"
+                EpisodeDownloadState.FAILED -> "失敗"
+                EpisodeDownloadState.NOT_DOWNLOADED -> "未保存"
+            }
+            "${episode.orderIndex + 1}. ${episode.title} — ${state}"
+        }.toMutableList()
+        if (labels.isEmpty()) labels.add("エピソードはまだ登録されていません")
+        AlertDialog.Builder(this)
+            .setTitle("作品：${work.title}")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which < episodes.size) showEpisodeDetailsDialog(episodes[which])
+            }
+            .setPositiveButton("エピソードを追加") { _, _ ->
+                promptCreateEpisode(workId)
+            }
+            .setNeutralButton("戻る") { _, _ ->
+                if (work.seriesId != null) showSeriesWorksDialog(work.seriesId)
+                else showNovelCollectionsDialog()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun promptCreateEpisode(workId: String) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val title = EditText(this).apply { hint = "エピソード名（必須）" }
+        val url = EditText(this).apply {
+            hint = "エピソードのURL（任意）"
+            maxLines = 2
+        }
+        panel.addView(title)
+        panel.addView(url)
+        AlertDialog.Builder(this)
+            .setTitle("エピソードを追加")
+            .setView(panel)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("追加") { _, _ ->
+                val collection = collectionStore().load()
+                val nextOrder = (collection.episodes
+                    .filter { it.workId == workId }
+                    .maxOfOrNull { it.orderIndex } ?: -1) + 1
+                val created = collectionStore().addEpisode(
+                    workId,
+                    title.text.toString(),
+                    url.text.toString(),
+                    nextOrder
+                )
+                statusText.text = if (created != null) {
+                    "エピソード「${created.title}」を登録しました。"
+                } else {
+                    "エピソード名を入力してください。"
+                }
+            }
+            .show()
+    }
+
+    private fun showEpisodeDetailsDialog(episode: NovelEpisode) {
+        val state = when (episode.downloadState) {
+            EpisodeDownloadState.DOWNLOADED -> "保存済み"
+            EpisodeDownloadState.DOWNLOADING -> "ダウンロード中"
+            EpisodeDownloadState.FAILED -> "失敗"
+            EpisodeDownloadState.NOT_DOWNLOADED -> "未保存"
+        }
+        val message = buildString {
+            append("URL：")
+            append(episode.url.ifBlank { "未登録" })
+            append("\\n保存状態：")
+            append(state)
+            append("\\n本文文字数：")
+            append(episode.characterCount)
+            append(" 文字")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(episode.title)
+            .setMessage(message)
+            .setPositiveButton("閉じる", null)
+            .show()
     }
 
     private fun loadPronunciationEntries(): JSONArray {
