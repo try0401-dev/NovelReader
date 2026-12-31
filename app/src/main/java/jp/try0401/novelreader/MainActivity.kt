@@ -208,14 +208,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.HORIZONTAL
         }
         libraryRow.addView(actionButton("小説を端末に保存") { showSaveStoryDialog() }, weightedParams())
-        libraryRow.addView(actionButton("保存した小説") { showSavedStoriesDialog() }, weightedParams())
+        libraryRow.addView(actionButton("本棚を開く") { showBookshelfDialog() }, weightedParams())
         content.addView(libraryRow, marginParams(bottom = 8))
         content.addView(Button(this).apply {
             text = "保存した小説を管理（名前変更・削除）"
             setOnClickListener { showManageSavedStoriesDialog() }
         }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
-            text = "本棚を管理・閲覧"
+            text = "本棚を管理"
             setOnClickListener { showBookshelfDialog() }
         }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
