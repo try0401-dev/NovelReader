@@ -51,7 +51,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var timeAnnouncementCheck: CheckBox
     private lateinit var hiddenWebView: WebView
     private lateinit var readerWebView: WebView
+    private lateinit var layoutDirectionButton: Button
+    private lateinit var playStopButton: Button
+    private lateinit var pauseResumeButton: Button
 
+    private var readingInProgress = false
     private var ttsReady = false
     private var chunks: List<String> = emptyList()
     private var chunkIndex = 0
@@ -103,7 +107,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             textSize = 25f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFF222222.toInt())
-        }, marginParams(bottom = 12))
+        }, marginParams(bottom = 6))
+        layoutDirectionButton = Button(this).apply {
+            setOnClickListener {
+                verticalWritingEnabled = !verticalWritingEnabled
+                applyReaderDisplaySettings()
+                saveSettings()
+                updateLayoutDirectionButton()
+                statusText.text = if (verticalWritingEnabled) "縦書き表示に切り替えました。" else "横書き表示に切り替えました。"
+            }
+        }
+        content.addView(layoutDirectionButton, marginParams(bottom = 10))
 
         content.addView(sectionLabel("Web小説のURL"))
         urlInput = EditText(this).apply {
@@ -142,7 +156,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             // 外側の画面スクロールとの操作競合を防ぐ。
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            movementMethod = LinkMovementMethod.getInstance()
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN,
@@ -197,29 +210,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
 
         content.addView(sectionLabel("読み上げ"))
-        val playbackRowTop = LinearLayout(this).apply {
+        val playbackRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        playbackRowTop.addView(actionButton("再生") { startReading(false) }, weightedParams())
-        playbackRowTop.addView(actionButton("一時停止") { pauseReading() }, weightedParams())
-        val playbackRowBottom = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        playStopButton = actionButton("再生") {
+            if (readingInProgress || paused) stopReading() else startReading(false)
         }
-        playbackRowBottom.addView(actionButton("再開") { startReading(true) }, weightedParams())
-        playbackRowBottom.addView(actionButton("停止") { stopReading() }, weightedParams())
-        content.addView(playbackRowTop, marginParams(bottom = 4))
-        content.addView(playbackRowBottom, marginParams(bottom = 8))
+        pauseResumeButton = actionButton("一時停止") {
+            if (paused) startReading(true) else pauseReading()
+        }
+        playbackRow.addView(playStopButton, weightedParams())
+        playbackRow.addView(pauseResumeButton, weightedParams())
+        content.addView(playbackRow, marginParams(bottom = 8))
+        updatePlaybackButtons()
 
         val navigationRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        navigationRow.addView(actionButton("巻き戻し") { skipReading(-1) }, weightedParams())
         navigationRow.addView(actionButton("前の文") { moveSentence(-1) }, weightedParams())
         navigationRow.addView(actionButton("次の文") { moveSentence(1) }, weightedParams())
-        navigationRow.addView(actionButton("早送り") { skipReading(1) }, weightedParams())
         content.addView(navigationRow, marginParams(bottom = 8))
         content.addView(Button(this).apply {
             text = "スリープタイマー"
@@ -337,6 +348,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         hiddenWebView = WebView(this).apply { visibility = View.GONE }
         root.addView(hiddenWebView, LinearLayout.LayoutParams(1, 1))
         setContentView(root)
+        updateLayoutDirectionButton()
+        updatePlaybackButtons()
+    }
+
+    private fun updateLayoutDirectionButton() {
+        if (!::layoutDirectionButton.isInitialized) return
+        layoutDirectionButton.text = if (verticalWritingEnabled) {
+            "表示方向：縦書き（タップで横書き）"
+        } else {
+            "表示方向：横書き（タップで縦書き）"
+        }
+    }
+
+    private fun updatePlaybackButtons() {
+        if (::playStopButton.isInitialized) {
+            playStopButton.text = if (readingInProgress || paused) "停止" else "再生"
+        }
+        if (::pauseResumeButton.isInitialized) {
+            pauseResumeButton.text = if (paused) "再開" else "一時停止"
+            pauseResumeButton.isEnabled = readingInProgress || paused
+            pauseResumeButton.alpha = if (pauseResumeButton.isEnabled) 1f else 0.45f
+        }
     }
 
     private fun setupWebView() {
@@ -961,6 +994,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             chunkOffset = 0
         }
         paused = false
+        readingInProgress = true
+        updatePlaybackButtons()
         speechEngine.setSpeechRate(speed)
         speakCurrentChunk()
     }
@@ -986,6 +1021,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             saveCurrentStoryPosition()
             saveCurrentEpisodePosition()
             activeNovelUtteranceId = null
+            readingInProgress = false
+            updatePlaybackButtons()
             return
         }
         val chunk = chunks[chunkIndex]
@@ -1011,6 +1048,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             saveCurrentStoryPosition()
             saveCurrentEpisodePosition()
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
+            updatePlaybackButtons()
             if (announceTimeOnPause) {
                 val timeText = SimpleDateFormat("H時 mm分", Locale.JAPAN).format(Date())
                 speechEngine.speak("${timeText}です。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
@@ -1025,10 +1063,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         clearReadingHighlight()
         if (ttsReady) speechEngine.stop()
         paused = false
+        readingInProgress = false
         chunks = emptyList()
         chunkIndex = 0
         chunkOffset = 0
         activeNovelUtteranceId = null
+        updatePlaybackButtons()
         if (::statusText.isInitialized) statusText.text = "停止しました。"
     }
 
@@ -1356,36 +1396,43 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             chunkIndex = if (direction > 0) 0 else chunks.lastIndex
             chunkOffset = if (direction > 0) 0 else chunks[chunkIndex].length
         }
+        val boundaries = charArrayOf('。', '！', '？', '!', '?', '\n')
         val chunk = chunks[chunkIndex]
-        val boundaryChars = charArrayOf('。', '！', '？', '!', '?', '\n')
+        val cursor = chunkOffset.coerceIn(0, chunk.length)
+
+        fun sentenceStart(text: String, position: Int): Int {
+            val boundary = if (position <= 0) -1 else text.lastIndexOfAny(boundaries, position - 1)
+            var start = if (boundary >= 0) boundary + 1 else 0
+            while (start < text.length && text[start].isWhitespace()) start++
+            return start
+        }
+
         if (direction > 0) {
-            val boundary = chunk.indexOfAny(boundaryChars, chunkOffset.coerceAtLeast(0))
-            if (boundary >= 0) moveToSpeechPosition(chunkIndex, boundary + 1)
-            else if (chunkIndex < chunks.lastIndex) moveToSpeechPosition(chunkIndex + 1, 0)
-            else statusText.text = "本文の最後です。"
-        } else {
-            val before = (chunkOffset - 1).coerceAtLeast(0)
-            val boundary = chunk.lastIndexOfAny(boundaryChars, before)
-            val prefix = chunk.substring(0, chunkOffset.coerceIn(0, chunk.length)).trimEnd()
-            val atSentenceStart = prefix.isEmpty() || prefix.last() in boundaryChars
+            val boundary = chunk.indexOfAny(boundaries, cursor)
             if (boundary >= 0) {
-                val target = if (atSentenceStart) {
-                    chunk.lastIndexOfAny(boundaryChars, (boundary - 1).coerceAtLeast(0)).let {
-                        if (it >= 0) it + 1 else 0
-                    }
-                } else boundary + 1
-                moveToSpeechPosition(chunkIndex, target)
-            } else if (chunkIndex > 0) {
-                val previousIndex = chunkIndex - 1
-                val previous = chunks[previousIndex]
-                val lastBoundary = previous.lastIndexOfAny(boundaryChars)
-                val sentenceStart = if (lastBoundary >= 0) {
-                    previous.lastIndexOfAny(boundaryChars, (lastBoundary - 1).coerceAtLeast(0)).let {
-                        if (it >= 0) it + 1 else 0
-                    }
-                } else 0
-                moveToSpeechPosition(previousIndex, sentenceStart)
-            } else moveToSpeechPosition(0, 0)
+                moveToSpeechPosition(chunkIndex, sentenceStart(chunk, boundary + 1))
+            } else if (chunkIndex < chunks.lastIndex) {
+                moveToSpeechPosition(chunkIndex + 1, sentenceStart(chunks[chunkIndex + 1], 0))
+            } else {
+                statusText.text = "本文の最後です。"
+            }
+            return
+        }
+
+        val currentStart = sentenceStart(chunk, cursor)
+        // 文の途中なら現在の文頭へ。文頭なら一つ前の文頭へ移動する。
+        if (cursor > currentStart) {
+            moveToSpeechPosition(chunkIndex, currentStart)
+        } else if (currentStart > 0) {
+            val previousBoundary = chunk.lastIndexOfAny(boundaries, (currentStart - 1).coerceAtLeast(0))
+            moveToSpeechPosition(chunkIndex, sentenceStart(chunk, if (previousBoundary >= 0) previousBoundary + 1 else 0))
+        } else if (chunkIndex > 0) {
+            val previousIndex = chunkIndex - 1
+            val previous = chunks[previousIndex]
+            val lastBoundary = previous.lastIndexOfAny(boundaries)
+            moveToSpeechPosition(previousIndex, sentenceStart(previous, if (lastBoundary >= 0) lastBoundary + 1 else 0))
+        } else {
+            moveToSpeechPosition(0, 0)
         }
     }
 
