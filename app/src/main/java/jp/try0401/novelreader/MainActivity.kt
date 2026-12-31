@@ -1270,8 +1270,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else {
             val before = (chunkOffset - 1).coerceAtLeast(0)
             val boundary = chunk.lastIndexOfAny(boundaryChars, before)
-            if (boundary >= 0) moveToSpeechPosition(chunkIndex, boundary + 1)
-            else if (chunkIndex > 0) {
+            val prefix = chunk.substring(0, chunkOffset.coerceIn(0, chunk.length)).trimEnd()
+            val atSentenceStart = prefix.isEmpty() || prefix.last() in boundaryChars
+            if (boundary >= 0) {
+                val target = if (atSentenceStart) {
+                    chunk.lastIndexOfAny(boundaryChars, (boundary - 1).coerceAtLeast(0)).let {
+                        if (it >= 0) it + 1 else 0
+                    }
+                } else boundary + 1
+                moveToSpeechPosition(chunkIndex, target)
+            } else if (chunkIndex > 0) {
                 val previousIndex = chunkIndex - 1
                 val previous = chunks[previousIndex]
                 val lastBoundary = previous.lastIndexOfAny(boundaryChars)
