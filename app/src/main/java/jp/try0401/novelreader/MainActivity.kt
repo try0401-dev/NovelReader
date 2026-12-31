@@ -1160,15 +1160,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
 
             // 新しいシリーズ管理側の作品も「すべて」タブに表示する。
-            if (shelfId == null) {
-                val collection = collectionStore().load()
-                collection.works.sortedByDescending { it.createdAt }.forEach { work ->
+            val collection = collectionStore().load()
+            collection.works
+                .filter { shelfId == null || it.shelfId == shelfId }
+                .sortedByDescending { it.createdAt }
+                .forEach { work ->
                     val episodeCount = collection.episodes.count { it.workId == work.id }
                     val label = if (work.author.isBlank()) work.title else "${work.title} — ${work.author}"
                     labels.add("$label（話数：$episodeCount）")
                     actions.add { showWorkEpisodesDialog(work.id) }
                 }
-            }
             if (labels.isEmpty()) labels.add(if (shelfId == null) "保存した小説はありません" else "この本棚に小説はありません")
             adapter.notifyDataSetChanged()
         }
@@ -1480,11 +1481,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setPositiveButton("エピソードを追加") { _, _ ->
                 promptCreateEpisode(workId)
             }
-            .setNeutralButton("戻る") { _, _ ->
+            .setNeutralButton("本棚を変更") { _, _ ->
+                promptChooseShelfForWork(workId)
+            }
+            .setNegativeButton("戻る") { _, _ ->
                 if (work.seriesId != null) showSeriesWorksDialog(work.seriesId)
                 else showNovelCollectionsDialog()
             }
-            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun promptChooseShelfForWork(workId: String) {
+        val work = collectionStore().load().works.firstOrNull { it.id == workId } ?: return
+        val shelves = loadShelves()
+        val labels = Array(shelves.length() + 1) { index ->
+            if (index == 0) "未分類"
+            else shelves.optJSONObject(index - 1)?.optString("name", "名称未設定") ?: "名称未設定"
+        }
+        val selected = (0 until shelves.length())
+            .firstOrNull { shelves.optJSONObject(it)?.optString("id") == work.shelfId }
+            ?.plus(1) ?: 0
+        AlertDialog.Builder(this)
+            .setTitle("「${work.title}」の本棚")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                val shelfId = if (which == 0) null else shelves.optJSONObject(which - 1)?.optString("id")
+                val saved = collectionStore().updateWork(work.copy(shelfId = shelfId))
+                statusText.text = if (saved) "本棚を変更しました。" else "本棚を変更できませんでした。"
+                dialog.dismiss()
+            }
+            .setNegativeButton("キャンセル", null)
             .show()
     }
 
