@@ -1500,18 +1500,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (labels.isEmpty()) labels.add("エピソードはまだ登録されていません")
         AlertDialog.Builder(this)
             .setTitle("作品：${work.title}")
-            .setItems(labels.toTypedArray()) { _, which ->
+            .setItems((labels + "本棚を変更").toTypedArray()) { _, which ->
                 if (which < episodes.size) showEpisodeDetailsDialog(episodes[which])
+                else promptChooseShelfForWork(workId)
             }
-            .setPositiveButton("本文をまとめて保存") {
+            .setPositiveButton("本文をまとめて保存") { _, _ ->
                 showBatchDownloadDialog(workId)
             }
             .setNeutralButton("エピソードを追加") { _, _ ->
                 promptCreateEpisode(workId)
-            }
-            .setNegativeButton("戻る") { _, _ ->
-                if (work.seriesId != null) showSeriesWorksDialog(work.seriesId)
-                else showNovelCollectionsDialog()
             }
             .setNegativeButton("戻る") { _, _ ->
                 if (work.seriesId != null) showSeriesWorksDialog(work.seriesId)
@@ -1821,8 +1818,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun saveCurrentTextToEpisode(episode: NovelEpisode) {
         val document = currentTextDocument()
-        val displayText = document.displayText.trim()
-        val speechText = document.speechText.trim()
+        val work = collectionStore().load().works.firstOrNull { it.id == episode.workId }
+        fun stripEpisodeHeader(value: String): String {
+            val lines = value.trim().lines().toMutableList()
+            if (work != null && lines.isNotEmpty() && lines.first().trim() == work.title.trim()) lines.removeAt(0)
+            while (lines.isNotEmpty() && lines.first().isBlank()) lines.removeAt(0)
+            if (lines.isNotEmpty() && lines.first().trim().startsWith("作者：")) lines.removeAt(0)
+            while (lines.isNotEmpty() && lines.first().isBlank()) lines.removeAt(0)
+            return lines.joinToString("\n").trim()
+        }
+        val displayText = stripEpisodeHeader(document.displayText)
+        val bodySpeech = stripEpisodeHeader(document.speechText)
+        val speechText = if (episode.orderIndex == 0 && work != null) {
+            listOf(work.title, work.author.takeIf { it.isNotBlank() }?.let { "作者：$it" }, bodySpeech)
+                .filterNotNull().filter { it.isNotBlank() }.joinToString("\n\n")
+        } else bodySpeech
         if (displayText.isBlank()) {
             statusText.text = "保存する本文がありません。"
             return
