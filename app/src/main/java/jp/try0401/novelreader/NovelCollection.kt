@@ -24,7 +24,8 @@ data class NovelWork(
     val title: String,
     val author: String = "",
     val sourceUrl: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val shelfId: String? = null
 )
 
 enum class EpisodeDownloadState {
