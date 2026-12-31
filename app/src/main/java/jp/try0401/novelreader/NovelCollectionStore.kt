@@ -98,6 +98,13 @@ class NovelCollectionStore(context: Context) {
     }
 
     @Synchronized
+    fun moveEpisode(episodeId: String, direction: Int): Boolean {
+        val current = load()
+        val reordered = EpisodeOrderManager.move(current, episodeId, direction) ?: return false
+        return save(reordered)
+    }
+
+    @Synchronized
     fun deleteEpisode(episodeId: String): Boolean {
         val current = load()
         val episode = current.episodes.firstOrNull { it.id == episodeId } ?: return false

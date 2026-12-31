@@ -1321,17 +1321,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             append(episode.characterCount)
             append(" 文字")
         }
-        val options = if (episode.downloadState == EpisodeDownloadState.DOWNLOADING) {
-            arrayOf("閉じる")
-        } else {
-            arrayOf("タイトル・URLを編集", "削除", "閉じる")
+        val siblings = collectionStore().load().episodes
+            .filter { it.workId == episode.workId }
+            .sortedBy { it.orderIndex }
+        val position = siblings.indexOfFirst { it.id == episode.id }
+        val options = mutableListOf<String>()
+        if (episode.downloadState != EpisodeDownloadState.DOWNLOADING) {
+            options.add("タイトル・URLを編集")
+            if (position > 0) options.add("一つ上へ移動")
+            if (position >= 0 && position < siblings.lastIndex) options.add("一つ下へ移動")
+            if (NovelEpisodeDeletionPolicy.canDelete(episode)) options.add("削除")
         }
+        options.add("閉じる")
         AlertDialog.Builder(this)
             .setTitle(episode.title)
             .setMessage(message)
-            .setItems(options) { _, which ->
+            .setItems(options.toTypedArray()) { _, which ->
                 when (options[which]) {
                     "タイトル・URLを編集" -> promptEditEpisode(episode)
+                    "一つ上へ移動" -> {
+                        statusText.text = if (collectionStore().moveEpisode(episode.id, -1)) {
+                            "エピソードの順番を変更しました。"
+                        } else "順番を変更できませんでした。"
+                    }
+                    "一つ下へ移動" -> {
+                        statusText.text = if (collectionStore().moveEpisode(episode.id, 1)) {
+                            "エピソードの順番を変更しました。"
+                        } else "順番を変更できませんでした。"
+                    }
                     "削除" -> confirmDeleteEpisode(episode)
                 }
             }

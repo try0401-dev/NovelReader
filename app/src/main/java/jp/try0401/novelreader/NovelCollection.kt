@@ -112,3 +112,27 @@ object NovelCollectionValidator {
     private fun hasBlankOrDuplicateIds(ids: List<String>): Boolean =
         ids.any { it.isBlank() } || ids.toSet().size != ids.size
 }
+
+/**
+ * Reorders episodes within one work without changing their IDs or download data.
+ * Direction must be -1 (previous) or +1 (next). Returns null when movement is impossible.
+ */
+object EpisodeOrderManager {
+    fun move(collection: NovelCollection, episodeId: String, direction: Int): NovelCollection? {
+        if (direction != -1 && direction != 1) return null
+        val target = collection.episodes.firstOrNull { it.id == episodeId } ?: return null
+        val siblings = collection.episodes.filter { it.workId == target.workId }.sortedBy { it.orderIndex }
+        val currentIndex = siblings.indexOfFirst { it.id == episodeId }
+        val nextIndex = currentIndex + direction
+        if (currentIndex < 0 || nextIndex !in siblings.indices) return null
+        val neighbor = siblings[nextIndex]
+        val updated = collection.episodes.map { episode ->
+            when (episode.id) {
+                target.id -> episode.copy(orderIndex = neighbor.orderIndex)
+                neighbor.id -> episode.copy(orderIndex = target.orderIndex)
+                else -> episode
+            }
+        }
+        return collection.copy(episodes = updated)
+    }
+}

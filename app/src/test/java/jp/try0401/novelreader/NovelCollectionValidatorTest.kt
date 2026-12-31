@@ -135,4 +135,40 @@ class NovelCollectionValidatorTest {
         val restored = Gson().fromJson(Gson().toJson(collection), NovelCollection::class.java)
         assertEquals(collection, restored)
     }
+    @Test
+    fun episodeOrderManagerMovesEpisodeAndPreservesDownloadData() {
+        val collection = NovelCollection(
+            works = listOf(NovelWork("w1", title = "作品"), NovelWork("w2", title = "別作品")),
+            episodes = listOf(
+                NovelEpisode("e1", "w1", "第1話", "", 0),
+                NovelEpisode("e2", "w1", "第2話", "https://example.com/2", 1,
+                    downloadState = EpisodeDownloadState.DOWNLOADED,
+                    fileName = "episode-2.txt", characterCount = 500),
+                NovelEpisode("e3", "w2", "別作品の話", "", 0)
+            )
+        )
+        val moved = EpisodeOrderManager.move(collection, "e2", -1)!!
+        assertEquals(1, moved.episodes.first { it.id == "e1" }.orderIndex)
+        val movedEpisode = moved.episodes.first { it.id == "e2" }
+        assertEquals(0, movedEpisode.orderIndex)
+        assertEquals("episode-2.txt", movedEpisode.fileName)
+        assertEquals(500, movedEpisode.characterCount)
+        assertEquals(0, moved.episodes.first { it.id == "e3" }.orderIndex)
+    }
+
+    @Test
+    fun episodeOrderManagerRejectsInvalidMoves() {
+        val collection = NovelCollection(
+            works = listOf(NovelWork("w1", title = "作品")),
+            episodes = listOf(
+                NovelEpisode("e1", "w1", "第1話", "", 0),
+                NovelEpisode("e2", "w1", "第2話", "", 1)
+            )
+        )
+        assertEquals(null, EpisodeOrderManager.move(collection, "e1", -1))
+        assertEquals(null, EpisodeOrderManager.move(collection, "e2", 1))
+        assertEquals(null, EpisodeOrderManager.move(collection, "missing", 1))
+        assertEquals(null, EpisodeOrderManager.move(collection, "e1", 0))
+    }
+
 }
