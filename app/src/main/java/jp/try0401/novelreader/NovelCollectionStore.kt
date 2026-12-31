@@ -113,7 +113,7 @@ class NovelCollectionStore(context: Context) {
             it.sourceUrl.trim().trimEnd('/') + "/" == baseUrl
         }
         val series: NovelSeries
-        val work: NovelWork
+        var work: NovelWork
         var updatedSeries = current.series
         var updatedWorks = current.works
 
