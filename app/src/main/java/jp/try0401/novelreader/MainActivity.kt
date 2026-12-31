@@ -1479,6 +1479,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         put("lastChunkIndex", 0)
                         put("lastChunkOffset", 0)
                         put("lastReadAt", 0L)
+                        put("sourceRubyRules", PronunciationDictionary.encode(sourceRubyRules))
                     })
                     prefs.edit()
                         .putString("saved_stories", records.toString())
@@ -1880,6 +1881,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             speechTextOverride = speechFile?.takeIf { it.isFile }
                 ?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            sourceRubyRules = PronunciationDictionary.decode(item.optString("sourceRubyRules"))
             urlInput.setText(item.optString("sourceUrl"))
             currentStoryId = item.optString("id").takeIf { it.isNotBlank() }
             currentEpisodeId = null
