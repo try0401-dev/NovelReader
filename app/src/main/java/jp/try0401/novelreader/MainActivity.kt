@@ -24,6 +24,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.text.TextWatcher
 import android.text.Editable
@@ -47,6 +48,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var sizeLabel: TextView
     private lateinit var timeAnnouncementCheck: CheckBox
     private lateinit var hiddenWebView: WebView
+    private lateinit var readerWebView: WebView
 
     private var ttsReady = false
     private var chunks: List<String> = emptyList()
@@ -55,6 +57,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var paused = false
     private var speed = 1.0f
     private var textSizeSp = 20f
+    private var verticalWritingEnabled = false
+    private var fullscreenEnabled = false
+    private var rubyDisplayEnabled = true
+    private var fontFamilyName = "sans-serif"
+    private var lineSpacingMultiplier = 1.2f
+    private var readerMarginDp = 12
     private var announceTimeOnPause = false
     private var speechTextOverride: String? = null
     private var sourceRubyRules: List<PronunciationRule> = emptyList()
@@ -145,6 +153,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         content.addView(novelInput, LinearLayout.LayoutParams(-1, dp(300)).apply {
+            bottomMargin = dp(12)
+        })
+        readerWebView = WebView(this).apply {
+            visibility = View.GONE
+            settings.javaScriptEnabled = false
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        content.addView(readerWebView, LinearLayout.LayoutParams(-1, dp(300)).apply {
             bottomMargin = dp(12)
         })
         novelInput.addTextChangedListener(object : TextWatcher {
@@ -260,6 +276,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         quickAccessRow.addView(actionButton("お気に入り作品") { showFavoriteWorksDialog() }, weightedParams())
         quickAccessRow.addView(actionButton("閲覧履歴") { showReadingHistoryDialog() }, weightedParams())
         content.addView(quickAccessRow, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
+            text = "目次（現在の作品）"
+            setOnClickListener { showCurrentWorkContents() }
+        }, marginParams(bottom = 8))
+        content.addView(Button(this).apply {
+            text = "読書表示設定"
+            setOnClickListener { showReaderSettingsDialog() }
+        }, marginParams(bottom = 8))
         content.addView(Button(this).apply {
             text = "読み辞書を管理"
             setOnClickListener { showDictionaryDialog() }
@@ -962,6 +986,176 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         chunkOffset = 0
         activeNovelUtteranceId = null
         if (::statusText.isInitialized) statusText.text = "停止しました。"
+    }
+
+    private fun showCurrentWorkContents() {
+        val episodeId = currentEpisodeId
+        val episode = episodeId?.let { id ->
+            collectionStore().load().episodes.firstOrNull { it.id == id }
+        }
+        if (episode == null) {
+            statusText.text = "作品の目次を表示するには、作品のエピソードを開いてください。"
+        } else {
+            showWorkEpisodesDialog(episode.workId)
+        }
+    }
+
+    private fun showReaderSettingsDialog() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val verticalCheck = CheckBox(this).apply {
+            text = "縦書き表示"
+            isChecked = verticalWritingEnabled
+        }
+        val fullscreenCheck = CheckBox(this).apply {
+            text = "全画面表示（ステータスバー・ナビゲーションバーを隠す）"
+            isChecked = fullscreenEnabled
+        }
+        val rubyCheck = CheckBox(this).apply {
+            text = "ルビを表示"
+            isChecked = rubyDisplayEnabled
+        }
+        val fontLabel = TextView(this).apply { text = "フォント" }
+        val fonts = listOf("sans-serif", "serif", "monospace", "default")
+        val fontSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                fonts
+            )
+            setSelection(fonts.indexOf(fontFamilyName).coerceAtLeast(0))
+        }
+        val lineLabel = TextView(this).apply {
+            text = "行間：%.1f".format(Locale.JAPAN, lineSpacingMultiplier)
+        }
+        val lineSeek = SeekBar(this).apply {
+            max = 10
+            progress = ((lineSpacingMultiplier - 1f) * 10f).toInt().coerceIn(0, 10)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    lineLabel.text = "行間：%.1f".format(Locale.JAPAN, 1f + progress * 0.1f)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        val marginLabel = TextView(this).apply { text = "本文の余白：${readerMarginDp}dp" }
+        val marginSeek = SeekBar(this).apply {
+            max = 28
+            progress = (readerMarginDp - 4).coerceIn(0, 28)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    marginLabel.text = "本文の余白：${progress + 4}dp"
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        panel.addView(verticalCheck)
+        panel.addView(fullscreenCheck)
+        panel.addView(rubyCheck)
+        panel.addView(fontLabel)
+        panel.addView(fontSpinner)
+        panel.addView(lineLabel)
+        panel.addView(lineSeek)
+        panel.addView(marginLabel)
+        panel.addView(marginSeek)
+        AlertDialog.Builder(this)
+            .setTitle("読書表示設定")
+            .setView(panel)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("適用") { _, _ ->
+                verticalWritingEnabled = verticalCheck.isChecked
+                fullscreenEnabled = fullscreenCheck.isChecked
+                rubyDisplayEnabled = rubyCheck.isChecked
+                fontFamilyName = fonts[fontSpinner.selectedItemPosition]
+                lineSpacingMultiplier = 1f + lineSeek.progress * 0.1f
+                readerMarginDp = marginSeek.progress + 4
+                applyReaderDisplaySettings()
+                applyRubyAnnotations()
+                saveSettings()
+                statusText.text = "読書表示設定を保存しました。"
+            }
+            .show()
+    }
+
+    private fun applyReaderDisplaySettings() {
+        if (!::novelInput.isInitialized || !::readerWebView.isInitialized) return
+        val typeface = when (fontFamilyName) {
+            "serif" -> Typeface.SERIF
+            "monospace" -> Typeface.MONOSPACE
+            "default" -> Typeface.DEFAULT
+            else -> Typeface.SANS_SERIF
+        }
+        novelInput.typeface = typeface
+        novelInput.textSize = textSizeSp
+        novelInput.setLineSpacing(dp(1).toFloat(), lineSpacingMultiplier)
+        novelInput.setPadding(
+            dp(readerMarginDp), dp(readerMarginDp),
+            dp(readerMarginDp), dp(readerMarginDp)
+        )
+        if (verticalWritingEnabled) {
+            novelInput.visibility = View.GONE
+            readerWebView.visibility = View.VISIBLE
+            val document = currentTextDocument().displayText
+            val escaped = android.text.Html.escapeHtml(document)
+            val rules = LinkedHashMap<String, String>()
+            sourceRubyRules.forEach { rules[it.word] = it.reading }
+            val workId = currentDictionaryWorkId()
+            loadPronunciationEntries().filter { it.workId == null }.forEach { rules[it.word] = it.reading }
+            if (workId != null) {
+                loadPronunciationEntries().filter { it.workId == workId }.forEach { rules[it.word] = it.reading }
+            }
+            var displayHtml = escaped
+            if (rubyDisplayEnabled && rules.isNotEmpty()) {
+                val words = rules.keys.sortedByDescending { it.length }
+                val pattern = Regex(words.joinToString("|") { Regex.escape(android.text.Html.escapeHtml(it)) })
+                val readings = rules.mapKeys { android.text.Html.escapeHtml(it.key) }
+                displayHtml = pattern.replace(displayHtml) { match ->
+                    val reading = android.text.Html.escapeHtml(readings[match.value].orEmpty())
+                    "<ruby>${match.value}<rt>${reading}</rt></ruby>"
+                }
+            }
+            val writingMode = if (verticalWritingEnabled) "vertical-rl" else "horizontal-tb"
+            val html = """
+                <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+                <style>
+                html, body { margin: 0; padding: 0; background: #ffffff; color: #222222; }
+                body { box-sizing: border-box; padding: ${readerMarginDp}px; font-family: '${fontFamilyName}';
+                       font-size: ${textSizeSp}px; line-height: ${lineSpacingMultiplier};
+                       writing-mode: $writingMode; text-orientation: mixed; white-space: pre-wrap; }
+                ruby { ruby-position: over; }
+                rt { font-size: 0.5em; }
+                </style></head><body>$displayHtml</body></html>
+            """.trimIndent()
+            readerWebView.loadDataWithBaseURL("https://novelreader.local/", html, "text/html", "UTF-8", null)
+        } else {
+            readerWebView.visibility = View.GONE
+            novelInput.visibility = View.VISIBLE
+            readerWebView.loadUrl("about:blank")
+        }
+        if (fullscreenEnabled) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.hide(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility =
+                    (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+            }
+        } else {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.show(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        }
     }
 
     private fun showSleepTimerDialog() {
@@ -2472,6 +2666,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (workId != null) {
             entries.filter { it.workId == workId }.forEach { effective[it.word] = it }
         }
+        if (!rubyDisplayEnabled) return
         val text = editable.toString()
         val occupied = BooleanArray(text.length)
         val rules = effective.values.sortedWith(
@@ -2564,9 +2759,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         applyRubyAnnotations()
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
+        verticalWritingEnabled = prefs.getBoolean("vertical_writing", false)
+        fullscreenEnabled = prefs.getBoolean("fullscreen", false)
+        rubyDisplayEnabled = prefs.getBoolean("ruby_display", true)
+        fontFamilyName = prefs.getString("font_family", "sans-serif") ?: "sans-serif"
+        lineSpacingMultiplier = prefs.getFloat("line_spacing", 1.2f).coerceIn(1.0f, 2.0f)
+        readerMarginDp = prefs.getInt("reader_margin", 12).coerceIn(4, 32)
         announceTimeOnPause = prefs.getBoolean("announce_time_on_pause", false)
         timeAnnouncementCheck.isChecked = announceTimeOnPause
         novelInput.textSize = textSizeSp
+        applyReaderDisplaySettings()
         speedLabel.text = "読み上げ速度：%.1f倍".format(Locale.JAPAN, speed)
         sizeLabel.text = "本文の文字サイズ：${textSizeSp.toInt()}"
         // TextWatcher may clear the active IDs while restoring the text fields.
@@ -2580,6 +2782,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .putString("text", novelInput.text.toString())
             .putFloat("speed", speed)
             .putFloat("text_size", textSizeSp)
+            .putBoolean("vertical_writing", verticalWritingEnabled)
+            .putBoolean("fullscreen", fullscreenEnabled)
+            .putBoolean("ruby_display", rubyDisplayEnabled)
+            .putString("font_family", fontFamilyName)
+            .putFloat("line_spacing", lineSpacingMultiplier)
+            .putInt("reader_margin", readerMarginDp)
             .putBoolean("announce_time_on_pause", announceTimeOnPause)
             .putString("current_story_id", currentStoryId)
             .putString("current_episode_id", currentEpisodeId)
