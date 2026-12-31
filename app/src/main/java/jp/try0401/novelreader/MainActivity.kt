@@ -1016,8 +1016,50 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (episode == null) {
             statusText.text = "作品の目次を表示するには、作品のエピソードを開いてください。"
         } else {
-            showWorkEpisodesDialog(episode.workId)
+            showWorkTableOfContentsDialog(episode.workId)
         }
+    }
+
+    private fun showWorkTableOfContentsDialog(workId: String) {
+        val work = collectionStore().load().works.firstOrNull { it.id == workId } ?: return
+        val episodes = collectionStore().load().episodes
+            .filter { it.workId == workId && it.archivedAt == null }
+            .sortedBy { it.orderIndex }
+        if (episodes.isEmpty()) {
+            statusText.text = "目次に表示できるエピソードがありません。"
+            return
+        }
+        val labels = episodes.map { episode ->
+            val marker = if (episode.isRead) "✓" else "○"
+            "${marker} ${episode.orderIndex + 1}. ${episode.title}"
+        }
+        val adapter = object : ArrayAdapter<String>(
+            this,
+            android.R.layout.simple_list_item_1,
+            labels
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val row = super.getView(position, convertView, parent) as TextView
+                row.setTextColor(
+                    if (episodes[position].isRead) 0xFF888888.toInt()
+                    else 0xFF222222.toInt()
+                )
+                return row
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("目次：${work.title}")
+            .setAdapter(adapter) { _, which ->
+                episodes.getOrNull(which)?.let { episode ->
+                    if (episode.downloadState == EpisodeDownloadState.DOWNLOADED) {
+                        openEpisodeContent(episode)
+                    } else {
+                        showEpisodeDetailsDialog(episode)
+                    }
+                }
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
     }
 
     private fun showReaderSettingsDialog() {
