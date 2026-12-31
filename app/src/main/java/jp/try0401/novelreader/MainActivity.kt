@@ -46,6 +46,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var statusText: TextView
     private lateinit var speedLabel: TextView
     private lateinit var sizeLabel: TextView
+    private lateinit var speedSeekBar: SeekBar
+    private lateinit var sizeSeekBar: SeekBar
     private lateinit var timeAnnouncementCheck: CheckBox
     private lateinit var hiddenWebView: WebView
     private lateinit var readerWebView: WebView
@@ -223,7 +225,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         speedLabel = sectionLabel("読み上げ速度：1.0倍")
         content.addView(speedLabel)
-        val speedSeek = SeekBar(this).apply {
+        speedSeekBar = SeekBar(this).apply {
             max = 15
             progress = 5
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -237,11 +239,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
-        content.addView(speedSeek, marginParams(bottom = 12))
+        content.addView(speedSeekBar, marginParams(bottom = 12))
 
         sizeLabel = sectionLabel("本文の文字サイズ：20")
         content.addView(sizeLabel)
-        val sizeSeek = SeekBar(this).apply {
+        sizeSeekBar = SeekBar(this).apply {
             max = 24
             progress = 8
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -256,7 +258,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
-        content.addView(sizeSeek, marginParams(bottom = 12))
+        content.addView(sizeSeekBar, marginParams(bottom = 12))
 
         val libraryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3031,6 +3033,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         applyRubyAnnotations()
         speed = prefs.getFloat("speed", 1.0f).coerceIn(0.5f, 2.0f)
         textSizeSp = prefs.getFloat("text_size", 20f).coerceIn(12f, 36f)
+        speedSeekBar.progress = ((speed - 0.5f) * 10f).toInt().coerceIn(0, 15)
+        sizeSeekBar.progress = (textSizeSp - 12f).toInt().coerceIn(0, 24)
         verticalWritingEnabled = prefs.getBoolean("vertical_writing", false)
         fullscreenEnabled = prefs.getBoolean("fullscreen", false)
         rubyDisplayEnabled = prefs.getBoolean("ruby_display", true)
