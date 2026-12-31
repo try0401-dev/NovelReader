@@ -1182,9 +1182,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val message = buildString {
             append("URL：")
             append(episode.url.ifBlank { "未登録" })
-            append("\\n保存状態：")
+            append("\n保存状態：")
             append(state)
-            append("\\n本文文字数：")
+            append("\n本文文字数：")
             append(episode.characterCount)
             append(" 文字")
         }
