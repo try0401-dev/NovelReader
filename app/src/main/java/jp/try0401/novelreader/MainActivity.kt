@@ -1601,6 +1601,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         novelInput.textSize = textSizeSp
         speedLabel.text = "読み上げ速度：%.1f倍".format(Locale.JAPAN, speed)
         sizeLabel.text = "本文の文字サイズ：${textSizeSp.toInt()}"
+        // TextWatcher may clear the active IDs while restoring the text fields.
+        saveSettings()
     }
 
     private fun saveSettings() {
