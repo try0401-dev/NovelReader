@@ -484,9 +484,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun updateFullscreenPlaybackButton() {
         if (::fullscreenControls.isInitialized && fullscreenControls.childCount >= 3) {
-            (fullscreenControls.getChildAt(1) as? Button)?.text = if (paused) "▶" else "Ⅱ"
+            (fullscreenControls.getChildAt(1) as? Button)?.text = if (readingInProgress && !paused) "Ⅱ" else "▶"
             (fullscreenControls.getChildAt(1) as? Button)?.setOnClickListener {
-                if (paused) startReading(true) else pauseReading()
+                if (paused) startReading(true)
+                else if (readingInProgress) pauseReading()
+                else startReading(false)
                 updateFullscreenPlaybackButton()
             }
         }
