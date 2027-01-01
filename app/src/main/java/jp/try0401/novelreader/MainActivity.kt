@@ -225,11 +225,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if (!moved && System.currentTimeMillis() - lastBodyTapAt < 350L) {
                             isCursorVisible = !isCursorVisible
                             if (isCursorVisible) {
-                                val layout = layout
-                                if (layout != null) {
-                                    val offset = layout.getOffsetForPosition(event.x, event.y)
-                                    setSelection(offset.coerceIn(0, text.length))
-                                }
+                                val offset = getOffsetForPosition(event.x, event.y)
+                                setSelection(offset.coerceIn(0, text.length))
                             }
                             lastBodyTapAt = 0L
                         } else if (!moved) {
