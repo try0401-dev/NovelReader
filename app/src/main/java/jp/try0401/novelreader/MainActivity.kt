@@ -11,6 +11,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.JavascriptInterface
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
@@ -512,6 +513,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun setupWebView() {
+        readerWebView.addJavascriptInterface(ReaderRubyBridge(), "NovelReaderBridge")
         hiddenWebView.settings.javaScriptEnabled = true
         hiddenWebView.settings.domStorageEnabled = true
         hiddenWebView.webViewClient = object : WebViewClient() {
@@ -3323,6 +3325,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
                 }
             }.show()
+    }
+
+    private inner class ReaderRubyBridge {
+        @JavascriptInterface
+        fun editRuby(word: String) {
+            runOnUiThread { openRubyEditorForWord(word) }
+        }
+    }
+
+    private fun openRubyEditorForWord(rawWord: String) {
+        val word = rawWord.trim().take(80)
+        if (word.isBlank()) return
+        val dictionary = loadPronunciationEntries()
+        val existing = dictionary.lastOrNull { it.word == word && (it.workId == null || it.workId == currentDictionaryWorkId()) }
+        val source = sourceRubyRules.lastOrNull { it.word == word }
+        val inferred = autoRubyAnnotations.lastOrNull { it.word == word }
+        val reading = existing?.reading ?: source?.reading ?: inferred?.reading ?: ""
+        promptDictionaryEntry(null, word, reading)
     }
 
     private fun applyPronunciationDictionary(source: String): String {
