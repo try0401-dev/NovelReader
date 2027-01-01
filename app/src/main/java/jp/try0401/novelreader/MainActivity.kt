@@ -493,7 +493,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             (fullscreenControls.getChildAt(1) as? Button)?.setOnClickListener {
                 if (paused) startReading(true)
                 else if (readingInProgress) pauseReading()
-                else startReading(false)
+                else startReading(chunks.isNotEmpty())
                 updateFullscreenPlaybackButton()
             }
         }
