@@ -584,9 +584,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun updateFullscreenPlaybackButton() {
         if (::fullscreenPlaybackButton.isInitialized) {
             fullscreenPlaybackButton.text = if (readingInProgress && !paused) "Ⅱ" else "▶"
-            fullscreenPlaybackButton.isEnabled = ttsReady || chunks.isNotEmpty()
-            fullscreenPlaybackButton.isClickable = fullscreenPlaybackButton.isEnabled
-            fullscreenPlaybackButton.alpha = if (fullscreenPlaybackButton.isEnabled) 1f else 0.55f
+            // Keep the control tappable even while TTS is initializing; startReading shows the appropriate status.
+            fullscreenPlaybackButton.isEnabled = true
+            fullscreenPlaybackButton.isClickable = true
+            fullscreenPlaybackButton.alpha = 1f
             if (::fullscreenPreviousButton.isInitialized) fullscreenPreviousButton.isEnabled = true
             if (::fullscreenNextButton.isInitialized) fullscreenNextButton.isEnabled = true
         }
