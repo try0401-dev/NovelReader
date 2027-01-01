@@ -1423,12 +1423,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 // 原文ルビ・辞書ルビを先に確保し、Kuromojiの推測ルビは重ならない範囲だけ追加する。
                 for ((word, reading) in rules.entries.sortedByDescending { it.key.length }) {
                     if (word.isBlank() || reading.isBlank()) continue
+                    val part = rubyPart(word, reading) ?: continue
                     for (match in Regex(Regex.escape(word)).findAll(document)) {
-                        val start = match.range.first
-                        val end = match.range.last + 1
+                        val start = match.range.first + part.first
+                        val end = match.range.first + part.second
                         if ((start until end).any { occupied[it] }) continue
                         (start until end).forEach { occupied[it] = true }
-                        ranges.add(DisplayRuby(start, end, reading))
+                        ranges.add(DisplayRuby(start, end, part.third))
                     }
                 }
                 for (annotation in autoRubyAnnotations) {
@@ -1436,8 +1437,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         annotation.start >= annotation.end ||
                         (annotation.start until annotation.end).any { occupied[it] }) continue
                     if (document.substring(annotation.start, annotation.end) != annotation.word) continue
-                    (annotation.start until annotation.end).forEach { occupied[it] = true }
-                    ranges.add(DisplayRuby(annotation.start, annotation.end, annotation.reading))
+                    val part = rubyPart(annotation.word, annotation.reading) ?: continue
+                    val start = annotation.start + part.first
+                    val end = annotation.start + part.second
+                    if ((start until end).any { occupied[it] }) continue
+                    (start until end).forEach { occupied[it] = true }
+                    ranges.add(DisplayRuby(start, end, part.third))
                 }
                 val html = StringBuilder()
                 var cursor = 0
@@ -3451,12 +3456,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             for (match in pattern.findAll(text)) {
                 val start = match.range.first
                 val endExclusive = match.range.last + 1
-                if ((start until endExclusive).any { occupied[it] }) continue
-                (start until endExclusive).forEach { occupied[it] = true }
+                val part = rubyPart(rule.word, rule.reading) ?: continue
+                val rubyStart = start + part.first
+                val rubyEnd = start + part.second
+                if ((rubyStart until rubyEnd).any { occupied[it] }) continue
+                (rubyStart until rubyEnd).forEach { occupied[it] = true }
                 editable.setSpan(
-                    RubyTextSpan(rule.reading),
-                    start,
-                    endExclusive,
+                    RubyTextSpan(part.third),
+                    rubyStart,
+                    rubyEnd,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
                 editable.setSpan(
@@ -3474,8 +3482,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             ds.isUnderlineText = false
                         }
                     },
-                    start,
-                    endExclusive,
+                    rubyStart,
+                    rubyEnd,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
@@ -3485,11 +3493,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (annotation.start < 0 || annotation.end > text.length ||
                 annotation.start >= annotation.end ||
                 (annotation.start until annotation.end).any { occupied[it] }) continue
-            (annotation.start until annotation.end).forEach { occupied[it] = true }
+            val part = rubyPart(annotation.word, annotation.reading) ?: continue
+            val rubyStart = annotation.start + part.first
+            val rubyEnd = annotation.start + part.second
+            if ((rubyStart until rubyEnd).any { occupied[it] }) continue
+            (rubyStart until rubyEnd).forEach { occupied[it] = true }
             editable.setSpan(
-                RubyTextSpan(annotation.reading),
-                annotation.start,
-                annotation.end,
+                RubyTextSpan(part.third),
+                rubyStart,
+                rubyEnd,
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
             )
             editable.setSpan(
@@ -3501,8 +3513,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         ds.isUnderlineText = false
                     }
                 },
-                annotation.start,
-                annotation.end,
+                rubyStart,
+                rubyEnd,
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
             )
         }
