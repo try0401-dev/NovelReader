@@ -60,6 +60,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var fullscreenControls: LinearLayout
     private lateinit var fullscreenControlToggle: Button
     private var readerOnlyMode = false
+    private var readerSlotOriginalIndex = 0
+    private var readerSlotOriginalParams: ViewGroup.LayoutParams? = null
     private var lastBodyTapAt = 0L
     private var bodyDownX = 0f
     private var bodyDownY = 0f
@@ -449,13 +451,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun enterReaderOnlyMode() {
         if (readerOnlyMode || !::readerSlot.isInitialized) return
         val parent = readerSlot.parent as? ViewGroup ?: return
+        readerSlotOriginalIndex = parent.indexOfChild(readerSlot).coerceAtLeast(0)
+        readerSlotOriginalParams = readerSlot.layoutParams
         parent.removeView(readerSlot)
         fullscreenOverlay.removeAllViews()
         fullscreenOverlay.addView(readerSlot, LinearLayout.LayoutParams(-1, 0, 1f))
         fullscreenOverlay.addView(fullscreenControls, LinearLayout.LayoutParams(-1, dp(58)))
         fullscreenOverlay.addView(fullscreenControlToggle, LinearLayout.LayoutParams(-1, dp(44)))
         fullscreenOverlay.visibility = View.VISIBLE
-        (parent as? ScrollView)?.visibility = View.GONE
+        val root = fullscreenOverlay.parent as? ViewGroup
+        (root?.getChildAt(0) as? ScrollView)?.visibility = View.GONE
         readerOnlyMode = true
         updateFullscreenPlaybackButton()
     }
@@ -466,9 +471,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val scroll = (fullscreenOverlay.parent as? ViewGroup)?.getChildAt(0) as? ScrollView
         val content = scroll?.getChildAt(0) as? ViewGroup
         if (content != null) {
-            content.addView(readerSlot, minOf(3, content.childCount), LinearLayout.LayoutParams(-1, dp(300)).apply {
-                bottomMargin = dp(12)
-            })
+            val params = readerSlotOriginalParams ?: LinearLayout.LayoutParams(-1, dp(300))
+            content.addView(readerSlot, readerSlotOriginalIndex.coerceIn(0, content.childCount), params)
             // The reader's launch button follows the reader area.
         }
         fullscreenOverlay.visibility = View.GONE
