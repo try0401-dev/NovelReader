@@ -3362,7 +3362,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }.show()
     }
 
-    private inner class ReaderRubyBridge {
+    inner class ReaderRubyBridge {
         @JavascriptInterface
         fun editRuby(word: String) {
             runOnUiThread { openRubyEditorForWord(word) }
