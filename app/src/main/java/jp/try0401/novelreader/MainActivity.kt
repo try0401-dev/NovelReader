@@ -1675,14 +1675,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun moveToSpeechPosition(index: Int, offset: Int) {
-        speechEngine.stop()
+        val wasPlaying = readingInProgress || paused
+        if (wasPlaying) speechEngine.stop()
         chunkIndex = index.coerceIn(0, chunks.lastIndex)
         chunkOffset = offset.coerceIn(0, chunks[chunkIndex].length)
         paused = false
         clearReadingHighlight()
         saveCurrentStoryPosition()
         saveCurrentEpisodePosition()
-        speakCurrentChunk()
+        if (wasPlaying) {
+            readingInProgress = true
+            speakCurrentChunk()
+        } else {
+            val displayOffset = (chunkDisplayStartOffsets.getOrNull(chunkIndex) ?: 0) + chunkOffset
+            if (verticalWritingEnabled && readerWebView.visibility == View.VISIBLE) {
+                readerWebView.evaluateJavascript(
+                    "(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:function(n){return n.parentElement&&n.parentElement.closest('rt')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;}});var p=$displayOffset;while(w.nextNode()){var n=w.currentNode;if(p<=n.length){var r=document.createRange();r.setStart(n,p);r.collapse(true);var b=r.getBoundingClientRect();window.scrollBy({left:b.left-window.innerWidth/2,top:b.top-window.innerHeight/3,behavior:'smooth'});return;}p-=n.length;}})();",
+                    null
+                )
+            } else if (::novelInput.isInitialized) {
+                val safe = displayOffset.coerceIn(0, novelInput.text.length)
+                novelInput.setSelection(safe)
+                novelInput.post { novelInput.bringPointIntoView(safe) }
+            }
+            statusText.text = "本文の位置を移動しました。"
+        }
+        updateFullscreenPlaybackButton()
     }
 
     private fun updateReadingHighlight(start: Int, end: Int) {
