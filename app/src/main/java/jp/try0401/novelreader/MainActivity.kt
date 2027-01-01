@@ -3320,12 +3320,43 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }.show()
     }
 
-    private fun applyPronunciationDictionary(source: String): String =
-        PronunciationDictionary.apply(
-            source,
-            loadPronunciationEntries(),
-            currentDictionaryWorkId()
-        )
+    private fun applyPronunciationDictionary(source: String): String {
+        val effective = LinkedHashMap<String, PronunciationRule>()
+        sourceRubyRules.forEach { effective[it.word] = it }
+        autoRubyAnnotations.groupBy { it.word }.forEach { (word, annotations) ->
+            val readings = annotations.map { it.reading }.distinct()
+            if (readings.size == 1) effective[word] = PronunciationRule(word, readings.first())
+        }
+        val workId = currentDictionaryWorkId()
+        loadPronunciationEntries().filter { it.workId == null || it.workId == workId }
+            .forEach { effective[it.word] = it }
+        return PronunciationDictionary.apply(source, effective.values.toList(), null)
+    }
+
+    /** 送り仮名など、表記中に含まれるひらがなにはルビを付けず漢字部分だけを返す。 */
+    private fun rubyPart(word: String, reading: String): Triple<Int, Int, String>? {
+        var baseStart = 0
+        var readingStart = 0
+        while (baseStart < word.length && readingStart < reading.length &&
+            isKana(word[baseStart]) && word[baseStart] == reading[readingStart]) {
+            baseStart++
+            readingStart++
+        }
+        var baseEnd = word.length
+        var readingEnd = reading.length
+        while (baseEnd > baseStart && readingEnd > readingStart &&
+            isKana(word[baseEnd - 1]) && word[baseEnd - 1] == reading[readingEnd - 1]) {
+            baseEnd--
+            readingEnd--
+        }
+        if (baseStart >= baseEnd || readingStart >= readingEnd) return null
+        val base = word.substring(baseStart, baseEnd)
+        if (!base.any { it in '\u4E00'..'\u9FFF' || it == '々' || it == '〆' }) return null
+        return Triple(baseStart, baseEnd, reading.substring(readingStart, readingEnd))
+    }
+
+    private fun isKana(char: Char): Boolean =
+        char in '\u3041'..'\u3096' || char in '\u30A1'..'\u30F6'
 
     private fun parseSourceRubyRules(json: String): List<PronunciationRule> {
         return try {
