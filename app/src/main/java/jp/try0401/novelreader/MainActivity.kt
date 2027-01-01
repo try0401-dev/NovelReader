@@ -22,6 +22,7 @@ import android.widget.ListView
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
@@ -54,6 +55,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var layoutDirectionButton: Button
     private lateinit var playStopButton: Button
     private lateinit var pauseResumeButton: Button
+    private lateinit var readerSlot: FrameLayout
+    private lateinit var fullscreenOverlay: LinearLayout
+    private lateinit var fullscreenControls: LinearLayout
+    private lateinit var fullscreenControlToggle: Button
+    private var readerOnlyMode = false
+    private var lastBodyTapAt = 0L
+    private var bodyDownX = 0f
+    private var bodyDownY = 0f
 
     private var readingInProgress = false
     private var ttsReady = false
@@ -132,6 +141,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        fullscreenOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        root.addView(fullscreenOverlay, LinearLayout.LayoutParams(-1, -1))
 
         content.addView(TextView(this).apply {
             text = "Novel Reader"
@@ -188,21 +203,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             isLongClickable = false
+            isCursorVisible = false
+            movementMethod = LinkMovementMethod.getInstance()
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN,
-                    android.view.MotionEvent.ACTION_MOVE ->
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        bodyDownX = event.x
+                        bodyDownY = event.y
                         view.parent.requestDisallowInterceptTouchEvent(true)
-                    android.view.MotionEvent.ACTION_UP,
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        view.parent.requestDisallowInterceptTouchEvent(true)
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        view.parent.requestDisallowInterceptTouchEvent(false)
+                        val moved = kotlin.math.abs(event.x - bodyDownX) > dp(10) ||
+                            kotlin.math.abs(event.y - bodyDownY) > dp(10)
+                        if (!moved && System.currentTimeMillis() - lastBodyTapAt < 350L) {
+                            isCursorVisible = !isCursorVisible
+                            if (isCursorVisible) {
+                                val layout = layout
+                                if (layout != null) {
+                                    val offset = layout.getOffsetForPosition(event.x, event.y)
+                                    setSelection(offset.coerceIn(0, text.length))
+                                }
+                            }
+                            lastBodyTapAt = 0L
+                        } else if (!moved) {
+                            lastBodyTapAt = System.currentTimeMillis()
+                        } else {
+                            lastBodyTapAt = 0L
+                        }
+                    }
                     android.view.MotionEvent.ACTION_CANCEL ->
                         view.parent.requestDisallowInterceptTouchEvent(false)
                 }
                 false
             }
         }
-        content.addView(novelInput, LinearLayout.LayoutParams(-1, dp(300)).apply {
-            bottomMargin = dp(12)
-        })
         readerWebView = WebView(this).apply {
             visibility = View.GONE
             settings.javaScriptEnabled = true
@@ -220,9 +258,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 false
             }
         }
-        content.addView(readerWebView, LinearLayout.LayoutParams(-1, dp(300)).apply {
-            bottomMargin = dp(12)
-        })
+        readerSlot = FrameLayout(this).apply {
+            addView(novelInput, FrameLayout.LayoutParams(-1, -1))
+            addView(readerWebView, FrameLayout.LayoutParams(-1, -1))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(300)).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        content.addView(readerSlot)
+        content.addView(Button(this).apply {
+            text = "本文を全画面で読む"
+            setOnClickListener { enterReaderOnlyMode() }
+        }, marginParams(bottom = 12))
         novelInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -379,9 +426,65 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         hiddenWebView = WebView(this).apply { visibility = View.GONE }
         root.addView(hiddenWebView, LinearLayout.LayoutParams(1, 1))
+        fullscreenControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xEE222222.toInt())
+            addView(actionButton("|◀") { moveSentence(-1) }, weightedParams())
+            addView(actionButton("Ⅱ") { pauseReading() }, weightedParams())
+            addView(actionButton("▶|") { moveSentence(1) }, weightedParams())
+        }
+        fullscreenControlToggle = Button(this).apply {
+            text = "操作を隠す"
+            setOnClickListener {
+                fullscreenControls.visibility = if (fullscreenControls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                text = if (fullscreenControls.visibility == View.VISIBLE) "操作を隠す" else "操作を表示"
+            }
+        }
         setContentView(root)
         updateLayoutDirectionButton()
         updatePlaybackButtons()
+    }
+
+    private fun enterReaderOnlyMode() {
+        if (readerOnlyMode || !::readerSlot.isInitialized) return
+        val parent = readerSlot.parent as? ViewGroup ?: return
+        parent.removeView(readerSlot)
+        fullscreenOverlay.removeAllViews()
+        fullscreenOverlay.addView(readerSlot, LinearLayout.LayoutParams(-1, 0, 1f))
+        fullscreenOverlay.addView(fullscreenControls, LinearLayout.LayoutParams(-1, dp(58)))
+        fullscreenOverlay.addView(fullscreenControlToggle, LinearLayout.LayoutParams(-1, dp(44)))
+        fullscreenOverlay.visibility = View.VISIBLE
+        (parent as? ScrollView)?.visibility = View.GONE
+        readerOnlyMode = true
+        updateFullscreenPlaybackButton()
+    }
+
+    private fun exitReaderOnlyMode() {
+        if (!readerOnlyMode || !::readerSlot.isInitialized) return
+        fullscreenOverlay.removeView(readerSlot)
+        val scroll = (fullscreenOverlay.parent as? ViewGroup)?.getChildAt(0) as? ScrollView
+        val content = scroll?.getChildAt(0) as? ViewGroup
+        if (content != null) {
+            content.addView(readerSlot, minOf(3, content.childCount), LinearLayout.LayoutParams(-1, dp(300)).apply {
+                bottomMargin = dp(12)
+            })
+            // The reader's launch button follows the reader area.
+        }
+        fullscreenOverlay.visibility = View.GONE
+        scroll?.visibility = View.VISIBLE
+        readerOnlyMode = false
+        applyReaderDisplaySettings()
+    }
+
+    private fun updateFullscreenPlaybackButton() {
+        if (::fullscreenControls.isInitialized && fullscreenControls.childCount >= 3) {
+            (fullscreenControls.getChildAt(1) as? Button)?.text = if (paused) "▶" else "Ⅱ"
+            (fullscreenControls.getChildAt(1) as? Button)?.setOnClickListener {
+                if (paused) startReading(true) else pauseReading()
+                updateFullscreenPlaybackButton()
+            }
+        }
     }
 
     private fun updateLayoutDirectionButton() {
@@ -1063,6 +1166,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         paused = false
         readingInProgress = true
         updatePlaybackButtons()
+        updateFullscreenPlaybackButton()
         speechEngine.setSpeechRate(speed)
         speakCurrentChunk()
     }
@@ -1119,6 +1223,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             saveCurrentEpisodePosition()
             statusText.text = "一時停止しました。再開ボタンで続きから再生します。"
             updatePlaybackButtons()
+            updateFullscreenPlaybackButton()
             if (announceTimeOnPause) {
                 val timeText = SimpleDateFormat("H時 mm分", Locale.JAPAN).format(Date())
                 speechEngine.speak("${timeText}です。", TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
@@ -1139,6 +1244,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         chunkOffset = 0
         activeNovelUtteranceId = null
         updatePlaybackButtons()
+        updateFullscreenPlaybackButton()
         if (::statusText.isInitialized) statusText.text = "停止しました。"
     }
 
@@ -1409,7 +1515,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             novelInput.visibility = View.VISIBLE
             readerWebView.loadUrl("about:blank")
         }
-        if (fullscreenEnabled) {
+        if (fullscreenEnabled || readerOnlyMode) {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 window.insetsController?.hide(
                     android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
