@@ -1508,6 +1508,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                           selection.modify('move', 'backward', 'word');
                           selection.modify('extend', 'forward', 'word');
                         }
+                        var selectedWord = selection.toString().trim();
+                        if (selectedWord && window.NovelReaderBridge) {
+                          window.NovelReaderBridge.editRuby(selectedWord);
+                        }
                       }
                       lastTap = 0;
                     } else {
