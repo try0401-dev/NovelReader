@@ -1627,8 +1627,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun moveSentence(direction: Int) {
         if (chunks.isEmpty()) {
-            statusText.text = "読み上げる本文がありません。"
-            return
+            val source = applyPronunciationDictionary(currentTextDocument().speechText.trim())
+            if (source.isBlank()) {
+                statusText.text = "本文がありません。"
+                return
+            }
+            chunks = splitText(source)
+            chunkDisplayStartOffsets = buildChunkDisplayStartOffsets(currentTextDocument().displayText.trim(), chunks)
+            chunkIndex = 0
+            chunkOffset = 0
         }
         if (chunkIndex !in chunks.indices) {
             chunkIndex = if (direction > 0) 0 else chunks.lastIndex
