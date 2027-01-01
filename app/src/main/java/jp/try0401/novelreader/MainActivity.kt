@@ -459,10 +459,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         fullscreenOverlay.addView(readerSlot, LinearLayout.LayoutParams(-1, 0, 1f))
         fullscreenOverlay.addView(fullscreenControls, LinearLayout.LayoutParams(-1, dp(58)))
         fullscreenOverlay.addView(fullscreenControlToggle, LinearLayout.LayoutParams(-1, dp(44)))
+        fullscreenOverlay.addView(Button(this).apply {
+            text = "全画面を終了"
+            setOnClickListener { exitReaderOnlyMode() }
+        }, LinearLayout.LayoutParams(-1, dp(44)))
         fullscreenOverlay.visibility = View.VISIBLE
         val root = fullscreenOverlay.parent as? ViewGroup
         (root?.getChildAt(0) as? ScrollView)?.visibility = View.GONE
         readerOnlyMode = true
+        applyReaderDisplaySettings()
         updateFullscreenPlaybackButton()
     }
 
