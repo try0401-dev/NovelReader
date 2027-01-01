@@ -70,6 +70,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var lastBodyTapAt = 0L
     private var bodyDownX = 0f
     private var bodyDownY = 0f
+    private var bodyDownOnSelection = false
 
     private var readingInProgress = false
     private var ttsReady = false
@@ -247,6 +248,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         bodyDownX = event.x
                         bodyDownY = event.y
+                        bodyDownOnSelection = selectionStart != selectionEnd
                         view.parent.requestDisallowInterceptTouchEvent(true)
                     }
                     android.view.MotionEvent.ACTION_MOVE -> {
@@ -282,7 +284,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     android.view.MotionEvent.ACTION_CANCEL ->
                         view.parent.requestDisallowInterceptTouchEvent(false)
                 }
-                false
+                bodyDownOnSelection
             }
         }
         readerWebView = WebView(this).apply {
@@ -508,6 +510,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         parent.removeView(readerSlot)
         fullscreenOverlay.removeAllViews()
         fullscreenOverlay.addView(readerSlot, LinearLayout.LayoutParams(-1, 0, 1f))
+        fullscreenPreviousButton.apply {
+            isEnabled = true
+            isClickable = true
+            setOnClickListener { moveSentence(-1) }
+        }
+        fullscreenPlaybackButton.apply {
+            isClickable = true
+            setOnClickListener {
+                when {
+                    paused -> startReading(true)
+                    readingInProgress -> pauseReading()
+                    else -> startReading(chunks.isNotEmpty())
+                }
+                updateFullscreenPlaybackButton()
+            }
+        }
+        fullscreenNextButton.apply {
+            isEnabled = true
+            isClickable = true
+            setOnClickListener { moveSentence(1) }
+        }
         fullscreenOverlay.addView(fullscreenControls, LinearLayout.LayoutParams(-1, dp(58)))
         fullscreenOverlay.addView(fullscreenControlToggle, LinearLayout.LayoutParams(-1, dp(44)))
         fullscreenOverlay.addView(Button(this).apply {
@@ -542,7 +565,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (::fullscreenPlaybackButton.isInitialized) {
             fullscreenPlaybackButton.text = if (readingInProgress && !paused) "Ⅱ" else "▶"
             fullscreenPlaybackButton.isEnabled = ttsReady || chunks.isNotEmpty()
+            fullscreenPlaybackButton.isClickable = fullscreenPlaybackButton.isEnabled
             fullscreenPlaybackButton.alpha = if (fullscreenPlaybackButton.isEnabled) 1f else 0.55f
+            if (::fullscreenPreviousButton.isInitialized) fullscreenPreviousButton.isEnabled = true
+            if (::fullscreenNextButton.isInitialized) fullscreenNextButton.isEnabled = true
         }
     }
 
@@ -1473,8 +1499,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val ranges = mutableListOf<DisplayRuby>()
                 val occupied = BooleanArray(document.length)
                 val rules = LinkedHashMap<String, String>()
-                builtInPronunciationRules.forEach { rules[it.word] = it.reading }
                 sourceRubyRules.forEach { rules[it.word] = it.reading }
+                builtInPronunciationRules.forEach { rules[it.word] = it.reading }
                 val workId = currentDictionaryWorkId()
                 val entries = loadPronunciationEntries()
                 entries.filter { it.workId == null }.forEach { rules[it.word] = it.reading }
@@ -1742,7 +1768,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun moveToSpeechPosition(index: Int, offset: Int) {
         val wasPlaying = readingInProgress || paused
-        if (wasPlaying) speechEngine.stop()
+        if (wasPlaying) {
+            speechHandler.removeCallbacksAndMessages(null)
+            speechEngine.stop()
+        }
         chunkIndex = index.coerceIn(0, chunks.lastIndex)
         chunkOffset = offset.coerceIn(0, chunks[chunkIndex].length)
         paused = false
@@ -1766,6 +1795,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             statusText.text = "本文の位置を移動しました。"
         }
+        updatePlaybackButtons()
         updateFullscreenPlaybackButton()
     }
 
@@ -1852,13 +1882,39 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun buildChunkDisplayStartOffsets(displayText: String, speechChunks: List<String>): List<Int> {
         var searchFrom = 0
+        val inverseRules = LinkedHashMap<String, String>()
+        sourceRubyRules.forEach { if (it.reading.isNotBlank()) inverseRules[it.reading] = it.word }
+        autoRubyAnnotations.groupBy { it.word }.forEach { (word, annotations) ->
+            val readings = annotations.map { it.reading }.distinct()
+            if (readings.size == 1) inverseRules[readings.first()] = word
+        }
+        builtInPronunciationRules.forEach { inverseRules[it.reading] = it.word }
+        val workId = currentDictionaryWorkId()
+        loadPronunciationEntries()
+            .filter { it.workId == null || it.workId == workId }
+            .forEach { if (it.reading.isNotBlank()) inverseRules[it.reading] = it.word }
+        val orderedInverseRules = inverseRules.entries.sortedByDescending { it.key.length }
+
         return speechChunks.map { chunk ->
             if (chunk == longPauseToken || chunk.startsWith("__NOVEL_READER_PAUSE_")) {
                 -1
             } else {
-                val found = displayText.indexOf(chunk, searchFrom)
+                val exact = displayText.indexOf(chunk, searchFrom)
+                var found = exact
+                if (found < 0) {
+                    var displayCandidate = chunk
+                    for ((reading, word) in orderedInverseRules) {
+                        displayCandidate = displayCandidate.replace(reading, word)
+                    }
+                    found = displayText.indexOf(displayCandidate, searchFrom)
+                }
+                if (found < 0) {
+                    // 変換語がチャンク境界で分割された場合は、後続の一致部分を位置の手掛かりにする。
+                    val anchor = chunk.take(12).takeIf { it.length >= 3 }
+                    if (anchor != null) found = displayText.indexOf(anchor, searchFrom)
+                }
                 if (found >= 0) {
-                    searchFrom = found + chunk.length
+                    searchFrom = found + (chunk.length.coerceAtMost(displayText.length - found))
                     found
                 } else {
                     searchFrom.coerceAtMost(displayText.length)
@@ -3435,13 +3491,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun applyPronunciationDictionary(source: String): String {
         val effective = LinkedHashMap<String, PronunciationRule>()
-        builtInPronunciationRules.forEach { effective[it.word] = it }
         autoRubyAnnotations.groupBy { it.word }.forEach { (word, annotations) ->
             val readings = annotations.map { it.reading }.distinct()
             if (readings.size == 1) effective[word] = PronunciationRule(word, readings.first())
         }
         val workId = currentDictionaryWorkId()
         sourceRubyRules.forEach { effective[it.word] = it }
+        builtInPronunciationRules.forEach { effective[it.word] = it }
         loadPronunciationEntries().filter { it.workId == null || it.workId == workId }
             .forEach { effective[it.word] = it }
         return PronunciationDictionary.apply(source, effective.values.toList(), null)
@@ -3547,8 +3603,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         val workId = currentDictionaryWorkId()
         val effective = LinkedHashMap<String, PronunciationRule>()
-        builtInPronunciationRules.forEach { effective[it.word] = it }
         sourceRubyRules.forEach { effective[it.word] = it }
+        builtInPronunciationRules.forEach { effective[it.word] = it }
         val entries = loadPronunciationEntries()
         entries.filter { it.workId == null }.forEach { effective[it.word] = it }
         if (workId != null) {
