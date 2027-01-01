@@ -1085,6 +1085,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         saveCurrentStoryPosition()
                         saveCurrentEpisodePosition()
                         speakCurrentChunk()
+                        updateFullscreenPlaybackButton()
                     }
                 }
             }
@@ -1207,6 +1208,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             activeNovelUtteranceId = null
             readingInProgress = false
             updatePlaybackButtons()
+            updateFullscreenPlaybackButton()
             return
         }
         val chunk = chunks[chunkIndex]
