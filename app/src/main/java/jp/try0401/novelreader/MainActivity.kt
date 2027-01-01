@@ -37,6 +37,7 @@ import android.text.TextPaint
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.text.BreakIterator
 import java.util.Date
 import java.util.Locale
 
@@ -60,6 +61,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var fullscreenOverlay: LinearLayout
     private lateinit var fullscreenControls: LinearLayout
     private lateinit var fullscreenControlToggle: Button
+    private lateinit var fullscreenPreviousButton: Button
+    private lateinit var fullscreenPlaybackButton: Button
+    private lateinit var fullscreenNextButton: Button
     private var readerOnlyMode = false
     private var readerSlotOriginalIndex = 0
     private var readerSlotOriginalParams: ViewGroup.LayoutParams? = null
@@ -84,6 +88,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var announceTimeOnPause = false
     private var speechTextOverride: String? = null
     private var sourceRubyRules: List<PronunciationRule> = emptyList()
+    // Kuromojiが誤読しやすい既知語。表示ルビと音声変換の両方で同じ読みを使う。
+    private val builtInPronunciationRules = listOf(PronunciationRule("獣人", "じゅうじん"))
     @Volatile private var autoRubyAnnotations: List<InferredRuby> = emptyList()
     private var utteranceCounter = 0
     private val speechHandler = Handler(Looper.getMainLooper())
@@ -205,9 +211,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             // 外側の画面スクロールとの操作競合を防ぐ。
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            isLongClickable = false
+            isLongClickable = true
             isCursorVisible = false
             movementMethod = LinkMovementMethod.getInstance()
+            setOnLongClickListener { view ->
+                val offset = getOffsetForPosition(bodyDownX, bodyDownY).coerceIn(0, text.length)
+                val content = text.toString()
+                if (content.isEmpty() || offset >= content.length || content[offset].isWhitespace()) {
+                    // 空白上の長押しでは選択・カーソルを出さない。
+                    clearFocus()
+                    isCursorVisible = false
+                    true
+                } else {
+                    val iterator = BreakIterator.getWordInstance(Locale.JAPAN)
+                    iterator.setText(content)
+                    var start = iterator.preceding((offset + 1).coerceAtMost(content.length + 1))
+                    var end = iterator.following(offset)
+                    if (start == BreakIterator.DONE) start = offset
+                    if (end == BreakIterator.DONE) end = (offset + 1).coerceAtMost(content.length)
+                    while (start < end && content[start].isWhitespace()) start++
+                    while (end > start && content[end - 1].isWhitespace()) end--
+                    if (start >= end || content.substring(start, end).none { it.isLetterOrDigit() }) {
+                        isCursorVisible = false
+                        true
+                    } else {
+                        isCursorVisible = true
+                        setSelection(start, end)
+                        lastBodyTapAt = 0L
+                        true
+                    }
+                }
+            }
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
@@ -223,10 +257,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val moved = kotlin.math.abs(event.x - bodyDownX) > dp(10) ||
                             kotlin.math.abs(event.y - bodyDownY) > dp(10)
                         if (!moved && System.currentTimeMillis() - lastBodyTapAt < 350L) {
-                            isCursorVisible = !isCursorVisible
-                            if (isCursorVisible) {
-                                val offset = getOffsetForPosition(event.x, event.y)
-                                setSelection(offset.coerceIn(0, text.length))
+                            val selectionStart = selectionStart.coerceAtLeast(0)
+                            val selectionEnd = selectionEnd.coerceAtLeast(0)
+                            if (selectionStart != selectionEnd) {
+                                val selected = text.subSequence(
+                                    minOf(selectionStart, selectionEnd),
+                                    maxOf(selectionStart, selectionEnd)
+                                ).toString().trim()
+                                if (selected.isNotBlank()) openRubyEditorForWord(selected)
+                            } else {
+                                isCursorVisible = !isCursorVisible
+                                if (isCursorVisible) {
+                                    val offset = getOffsetForPosition(event.x, event.y)
+                                    setSelection(offset.coerceIn(0, text.length))
+                                }
                             }
                             lastBodyTapAt = 0L
                         } else if (!moved) {
@@ -426,13 +470,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         hiddenWebView = WebView(this).apply { visibility = View.GONE }
         root.addView(hiddenWebView, LinearLayout.LayoutParams(1, 1))
+        fullscreenPreviousButton = actionButton("|◀") { moveSentence(-1) }
+        fullscreenPlaybackButton = actionButton("▶") {
+            when {
+                paused -> startReading(true)
+                readingInProgress -> pauseReading()
+                else -> startReading(chunks.isNotEmpty())
+            }
+            updateFullscreenPlaybackButton()
+        }
+        fullscreenNextButton = actionButton("▶|") { moveSentence(1) }
         fullscreenControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(0xEE222222.toInt())
-            addView(actionButton("|◀") { moveSentence(-1) }, weightedParams())
-            addView(actionButton("Ⅱ") { pauseReading() }, weightedParams())
-            addView(actionButton("▶|") { moveSentence(1) }, weightedParams())
+            addView(fullscreenPreviousButton, weightedParams())
+            addView(fullscreenPlaybackButton, weightedParams())
+            addView(fullscreenNextButton, weightedParams())
         }
         fullscreenControlToggle = Button(this).apply {
             text = "操作を隠す"
@@ -485,14 +539,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun updateFullscreenPlaybackButton() {
-        if (::fullscreenControls.isInitialized && fullscreenControls.childCount >= 3) {
-            (fullscreenControls.getChildAt(1) as? Button)?.text = if (readingInProgress && !paused) "Ⅱ" else "▶"
-            (fullscreenControls.getChildAt(1) as? Button)?.setOnClickListener {
-                if (paused) startReading(true)
-                else if (readingInProgress) pauseReading()
-                else startReading(chunks.isNotEmpty())
-                updateFullscreenPlaybackButton()
-            }
+        if (::fullscreenPlaybackButton.isInitialized) {
+            fullscreenPlaybackButton.text = if (readingInProgress && !paused) "Ⅱ" else "▶"
+            fullscreenPlaybackButton.isEnabled = ttsReady || chunks.isNotEmpty()
+            fullscreenPlaybackButton.alpha = if (fullscreenPlaybackButton.isEnabled) 1f else 0.55f
         }
     }
 
@@ -1228,8 +1278,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun pauseReading() {
-        if (ttsReady && chunks.isNotEmpty() && !paused && speechEngine.isSpeaking) {
+        // 発話中だけでなく、空行の待機中・文の切替直後も一時停止できるようにする。
+        if (ttsReady && chunks.isNotEmpty() && readingInProgress && !paused) {
             paused = true
+            speechHandler.removeCallbacksAndMessages(null)
             speechEngine.stop()
             saveCurrentStoryPosition()
             saveCurrentEpisodePosition()
@@ -1421,6 +1473,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val ranges = mutableListOf<DisplayRuby>()
                 val occupied = BooleanArray(document.length)
                 val rules = LinkedHashMap<String, String>()
+                builtInPronunciationRules.forEach { rules[it.word] = it.reading }
                 sourceRubyRules.forEach { rules[it.word] = it.reading }
                 val workId = currentDictionaryWorkId()
                 val entries = loadPronunciationEntries()
@@ -3382,12 +3435,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun applyPronunciationDictionary(source: String): String {
         val effective = LinkedHashMap<String, PronunciationRule>()
-        sourceRubyRules.forEach { effective[it.word] = it }
+        builtInPronunciationRules.forEach { effective[it.word] = it }
         autoRubyAnnotations.groupBy { it.word }.forEach { (word, annotations) ->
             val readings = annotations.map { it.reading }.distinct()
             if (readings.size == 1) effective[word] = PronunciationRule(word, readings.first())
         }
         val workId = currentDictionaryWorkId()
+        sourceRubyRules.forEach { effective[it.word] = it }
         loadPronunciationEntries().filter { it.workId == null || it.workId == workId }
             .forEach { effective[it.word] = it }
         return PronunciationDictionary.apply(source, effective.values.toList(), null)
@@ -3493,6 +3547,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         val workId = currentDictionaryWorkId()
         val effective = LinkedHashMap<String, PronunciationRule>()
+        builtInPronunciationRules.forEach { effective[it.word] = it }
         sourceRubyRules.forEach { effective[it.word] = it }
         val entries = loadPronunciationEntries()
         entries.filter { it.workId == null }.forEach { effective[it.word] = it }
