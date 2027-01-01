@@ -224,14 +224,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     isCursorVisible = false
                     true
                 } else {
+                    val knownWords = (
+                        builtInPronunciationRules.map { it.word } +
+                            sourceRubyRules.map { it.word } +
+                            loadPronunciationEntries().map { it.word } +
+                            autoRubyAnnotations.map { it.word }
+                        ).filter { it.length > 1 }.distinct()
+                    val knownRange = knownWords.mapNotNull { word ->
+                        val start = content.lastIndexOf(word, offset)
+                        if (start >= 0 && offset in start until (start + word.length)) {
+                            start to (start + word.length)
+                        } else null
+                    }.maxByOrNull { it.second - it.first }
                     val iterator = BreakIterator.getWordInstance(Locale.JAPAN)
                     iterator.setText(content)
-                    var start = iterator.preceding((offset + 1).coerceAtMost(content.length + 1))
-                    var end = iterator.following(offset)
+                    var start = knownRange?.first
+                        ?: iterator.preceding((offset + 1).coerceAtMost(content.length))
+                    var end = knownRange?.second ?: iterator.following(offset)
                     if (start == BreakIterator.DONE) start = offset
                     if (end == BreakIterator.DONE) end = (offset + 1).coerceAtMost(content.length)
-                    while (start < end && content[start].isWhitespace()) start++
-                    while (end > start && content[end - 1].isWhitespace()) end--
+                    while (start < end && !content[start].isLetterOrDigit()) start++
+                    while (end > start && !content[end - 1].isLetterOrDigit()) end--
                     if (start >= end || content.substring(start, end).none { it.isLetterOrDigit() }) {
                         isCursorVisible = false
                         true
@@ -319,6 +332,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         novelInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (readingInProgress || paused) stopReading()
+                chunks = emptyList()
+                chunkIndex = 0
+                chunkOffset = 0
+                chunkDisplayStartOffsets = emptyList()
+                updatePlaybackButtons()
+                updateFullscreenPlaybackButton()
                 speechTextOverride = null
                 sourceRubyRules = emptyList()
                 autoRubyAnnotations = emptyList()
@@ -1122,6 +1142,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else {
             statusText.text = "音声合成エンジンを初期化できませんでした。"
         }
+        updatePlaybackButtons()
+        updateFullscreenPlaybackButton()
 
         speechEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
